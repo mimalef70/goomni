@@ -306,6 +306,9 @@ func (c *Client) invokeProfile(ctx context.Context, method string, params object
 		}
 		return nil, rejection
 	}
+	if method == "eitaaRefreshToken" && obj.str("_") == "eitaa_token_updating" {
+		return nil, domains.E("SESSION_REFRESH_PENDING", "Eitaa token renewal is still pending", 503)
+	}
 	if obj.str("_") == "eitaa_updates_expire_token" || obj.str("_") == "eitaa_token_updating" {
 		if diag != nil {
 			diag.Stage = "provider_error"

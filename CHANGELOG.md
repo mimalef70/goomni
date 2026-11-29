@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.4.6 — 2026-11-29
+
+Eitaa inbox recovery can now resume when the provider returns an extended
+token renewal response. Earlier versions discarded the replacement token
+because the response contained extra fields.
+
+- Accept both observed renewal response formats. Validate the extended layout
+  and use only the documented token for the existing account.
+- Retry a pending renewal once after one second. If it is still pending,
+  the connection reports `SESSION_REFRESH_PENDING`.
+- Verified on an operator-controlled archived session. GoOmni stored the
+  replacement token, recovered incoming messages from its saved checkpoint,
+  and resumed polling after restart without another login or renewal.
+
 ## 2.4.5 — 2026-11-26
 
 GoOmni logs a diagnostic entry with the operation ID when a Bale or Eitaa

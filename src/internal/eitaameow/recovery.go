@@ -85,6 +85,14 @@ func (c *Client) setRecoveryStatus(cp checkpoint) {
 	c.status.LastError = ""
 }
 
+func recoveryErrorCode(err error) string {
+	var de *domains.Error
+	if errors.As(err, &de) && (de.Code == "AUTH_REQUIRED" || de.Code == "SESSION_REFRESH_PENDING") {
+		return de.Code
+	}
+	return "RECOVERY_FAILED"
+}
+
 // Connect requires the transactional extension: a sequence of single-event
 // callbacks cannot represent an atomic Eitaa difference page safely.
 func (c *Client) Connect(context.Context, *domains.Session, domains.Sink) error {
@@ -114,10 +122,9 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 	started := false
 	defer func() {
 		if !started {
-			auth, code := "", "RECOVERY_FAILED"
-			var de *domains.Error
-			if errors.As(retErr, &de) && de.Code == "AUTH_REQUIRED" {
-				auth, code = "auth_required", "AUTH_REQUIRED"
+			auth, code := "", recoveryErrorCode(retErr)
+			if code == "AUTH_REQUIRED" {
+				auth = "auth_required"
 			}
 			c.setStatus(auth, "disconnected", "degraded", code)
 		}
@@ -187,12 +194,12 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 					return
 				}
 				failures++
-				var de *domains.Error
-				if errors.As(e, &de) && de.Code == "AUTH_REQUIRED" {
-					c.setStatus("auth_required", "disconnected", "degraded", "AUTH_REQUIRED")
+				code := recoveryErrorCode(e)
+				if code == "AUTH_REQUIRED" {
+					c.setStatus("auth_required", "disconnected", "degraded", code)
 					return
 				}
-				c.setStatus("", "connected", "degraded", "RECOVERY_FAILED")
+				c.setStatus("", "connected", "degraded", code)
 				delay := c.cfg.PollInterval * time.Duration(1<<min(failures, 5))
 				timer.Reset(pollDelay(delay))
 				continue

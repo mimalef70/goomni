@@ -87,3 +87,53 @@ func FuzzTLDecoder(f *testing.F) {
 		_, _ = c.decode(b, "Object")
 	})
 }
+
+func TestLiteralEitaaTokenRenewalResponse(t *testing.T) {
+	c, err := bundledCodec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// eitaa_updates_token, TL string "abc", expire and date.
+	prefix, err := hex.DecodeString("311a6ca5036162632c01000064000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extended bytes.Buffer
+	extended.Write(prefix)
+	extended.Write(make([]byte, 8))
+	extended.WriteByte(56)
+	extended.Write(bytes.Repeat([]byte{0xab}, 56))
+	extended.Write(make([]byte, 3))
+	wire := extended.Bytes()
+	for _, raw := range [][]byte{prefix, wire} {
+		result, err := c.decodeResponse("eitaaRefreshToken", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := asObject(result)
+		if len(o) != 4 || o.str("token") != "abc" || o.num("expire") != 300 || o.num("date") != 100 {
+			t.Fatal("renewal fields changed")
+		}
+	}
+	for n := 0; n < len(wire); n++ {
+		if n == len(prefix) {
+			continue
+		}
+		if _, err = c.decodeResponse("eitaaRefreshToken", wire[:n]); err == nil {
+			t.Fatalf("accepted truncated response at %d", n)
+		}
+	}
+	for _, pos := range []int{len(prefix), len(prefix) + 4, len(prefix) + 8, len(wire) - 1} {
+		bad := bytes.Clone(wire)
+		bad[pos]++
+		if _, err = c.decodeResponse("eitaaRefreshToken", bad); err == nil {
+			t.Fatalf("accepted malformed extension at %d", pos)
+		}
+	}
+	if _, err = c.decodeResponse("eitaaRefreshToken", append(bytes.Clone(wire), 0)); err == nil {
+		t.Fatal("accepted trailing data")
+	}
+	if _, err = c.decodeResponse("updates.getDifference", wire); err == nil {
+		t.Fatal("accepted a renewal on the inbox RPC")
+	}
+}

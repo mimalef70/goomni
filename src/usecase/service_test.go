@@ -247,7 +247,7 @@ func TestWebhookRetryJitterHasBoundedNonzeroDelay(t *testing.T) {
 }
 
 func TestStatusPreservesOnlyReviewedDiagnosticCodes(t *testing.T) {
-	for _, code := range []string{"", "CONNECT_FAILED", "EVENT_PERSIST_FAILED", "UPDATE_ACCEPTANCE_FAILED", "RECOVERY_GAP", "WS_CLOSE_1006", "CONNECTION_CLOSED_1006"} {
+	for _, code := range []string{"SESSION_REFRESH_PENDING", "", "CONNECT_FAILED", "EVENT_PERSIST_FAILED", "UPDATE_ACCEPTANCE_FAILED", "RECOVERY_GAP", "WS_CLOSE_1006", "CONNECTION_CLOSED_1006"} {
 		if got := cleanStatus(domains.ConnectionStatus{LastError: code}); got.LastError != code {
 			t.Fatalf("reviewed diagnostic was hidden: %q", code)
 		}

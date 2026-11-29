@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/mimalef70/goomni/src/domains"
 )
@@ -53,9 +54,23 @@ func (c *Client) renewSession(ctx context.Context, previous string) error {
 	if c.cfg.PersistSession == nil {
 		return domains.E("SESSION_PERSISTENCE_REQUIRED", "session renewal requires durable storage", 503)
 	}
-	response, err := c.invokeOnce(ctx, "eitaaRefreshToken", object{"app_info": object{
+	params := object{"app_info": object{
 		"_": "eitaaAppInfo", "build_version": c.cfg.APIID, "device_model": "GoOmni", "system_version": "Go", "app_version": "5.1 K", "lang_code": "en", "sign": "",
-	}}, false, false)
+	}}
+	response, err := c.invokeOnce(ctx, "eitaaRefreshToken", params, false, false)
+	var de *domains.Error
+	if errors.As(err, &de) && de.Code == "SESSION_REFRESH_PENDING" {
+		// Eitaa Web waits one second before asking for the pending renewal again.
+		// Keep this retry bounded even when the caller has no deadline.
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+		response, err = c.invokeOnce(ctx, "eitaaRefreshToken", params, false, false)
+	}
 	if err != nil {
 		return err
 	}

@@ -413,7 +413,7 @@ func (c *codec) decodeResponse(method string, raw []byte) (any, error) {
 			// The method's declared result name differs from the observed token
 			// constructor. Only the renewal path accepts that explicit variant.
 			if e, ok := c.names["eitaa_updates_token"]; ok && binary.LittleEndian.Uint32(raw) == uint32(e.ID) {
-				t = "Object"
+				t = e.Type
 			}
 		}
 	}
@@ -426,6 +426,18 @@ func (c *codec) decode(raw []byte, t string) (any, error) {
 	budget := maxVectorItems * 4
 	r := &wireReader{data: raw, budget: &budget}
 	v, e := c.decodeType(r, t, 0)
+	if e == nil && r.offset != len(raw) && t == "EitaaUpdatesToken" {
+		// An extended refresh result appends two zero words and a 56-byte TL
+		// field. Only the documented token in the prefix is used for renewal.
+		reserved, err := r.take(8)
+		if err != nil || binary.LittleEndian.Uint64(reserved) != 0 {
+			return nil, errors.New("invalid Eitaa token extension header")
+		}
+		opaque, err := r.tlBytes()
+		if err != nil || len(opaque) != 56 {
+			return nil, errors.New("invalid Eitaa token extension")
+		}
+	}
 	if e == nil && r.offset != len(raw) {
 		return nil, errors.New("trailing TL bytes")
 	}

@@ -294,3 +294,19 @@ Eitaa's direct own-profile read returned `SESSION_REFRESH_REQUIRED`; its saved
 session had no phone field available for comparison. No token renewal, new
 login, message send, reconnect or running-service change was performed. Live
 signup-notice acceptance therefore remains unverified for all three providers.
+
+## Eitaa session renewal on 2026-11-29
+
+An operator-controlled archived session received `eitaa_token_updating` from
+`updates.getDifference`. Its `eitaaRefreshToken` response contained the
+documented `eitaa_updates_token` fields followed by two zero 32-bit words and
+a TL byte string with 56 bytes of opaque data. GoOmni validates and discards
+this extension. The original short response still works. Using only the
+documented token, the client committed a difference page from the stored
+checkpoint. After restart the persisted session returned
+`updates.differenceEmpty` without another renewal.
+
+The public worker also requests renewal for `eitaa_token_updating` and
+`eitaa_updates_expire_token`. Its SHA-256 was
+`60dceb7c2ddc01e21aeceb7ebd4aefd4a8abc9eec0a92aaa8bdebd3826efef54`.
+[Eitaa Web worker](https://web.eitaa.com/mtproto.worker-MrvYg7x-.js)

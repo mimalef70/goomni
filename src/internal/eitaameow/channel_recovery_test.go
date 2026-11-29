@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -242,5 +243,68 @@ func TestChannelDifferenceCannotAcceptClassicGroupWithEqualNumericID(t *testing.
 	})
 	if e == nil {
 		t.Fatal("malformed channel page accepted")
+	}
+}
+
+func TestPendingRenewalResumesInboxFromStoredCheckpoint(t *testing.T) {
+	var calls []string
+	var renewals int
+	c, _ := nativeFixture(t, func(method string, params object) (object, int) {
+		calls = append(calls, method)
+		if method == "eitaaRefreshToken" {
+			renewals++
+			if renewals == 1 {
+				return object{"_": "eitaa_token_updating"}, 200
+			}
+			return object{"_": "eitaa_updates_token", "token": "test-new", "expire": 300, "date": 100}, 200
+		}
+		if method != "updates.getDifference" || params.num("pts") != 17 || params.num("date") != 99 {
+			t.Errorf("unexpected inbox request %s", method)
+		}
+		if renewals == 0 {
+			return object{"_": "eitaa_token_updating"}, 200
+		}
+		return object{"_": "updates.differenceEmpty", "date": 100, "seq": 2}, 200
+	})
+	c.session.Token, c.session.UserID = "test-old", "42"
+	commits := 0
+	c.SetSessionPersister(func(context.Context, *domains.Session) error { commits++; return nil })
+	cp := checkpoint{Version: 2, Account: "42", PTS: 17, Date: 99, Seq: 1}
+	before := checkpointJSON(cp)
+	var batches []domains.EventBatch
+	next, err := c.pollPage(context.Background(), before, cp, func(_ context.Context, batch domains.EventBatch) error {
+		batches = append(batches, batch)
+		return nil
+	})
+	if err != nil || commits != 1 || c.session.Token != "test-new" || strings.Join(calls, ",") != "updates.getDifference,eitaaRefreshToken,eitaaRefreshToken,updates.getDifference" {
+		t.Fatalf("recovery failed: calls=%v commits=%d err=%v", calls, commits, err)
+	}
+	if next.Date != 100 || next.PTS != 17 || next.Seq != 2 || len(batches) != 1 || len(batches[0].Checkpoints) != 1 {
+		t.Fatal("accepted difference did not advance the stored checkpoint once")
+	}
+	transition := batches[0].Checkpoints[0]
+	if transition.Expected != before || transition.Next != checkpointJSON(next) || transition.Scope != accountScope {
+		t.Fatal("wrong checkpoint transition")
+	}
+}
+
+func TestRepeatedPendingRenewalStopsAndKeepsSession(t *testing.T) {
+	var polls, refreshes int
+	c, _ := nativeFixture(t, func(method string, _ object) (object, int) {
+		switch method {
+		case "updates.getState":
+			polls++
+		case "eitaaRefreshToken":
+			refreshes++
+		default:
+			t.Errorf("unexpected RPC %s", method)
+		}
+		return object{"_": "eitaa_token_updating"}, 200
+	})
+	c.session.Token, c.session.UserID = "test-old", "42"
+	c.SetSessionPersister(func(context.Context, *domains.Session) error { t.Error("pending renewal persisted"); return nil })
+	_, err := c.invoke(context.Background(), "updates.getState", object{}, false, false)
+	if recoveryErrorCode(err) != "SESSION_REFRESH_PENDING" || polls != 1 || refreshes != 2 || c.session.Token != "test-old" {
+		t.Fatalf("pending renewal: polls=%d refreshes=%d err=%v", polls, refreshes, err)
 	}
 }
