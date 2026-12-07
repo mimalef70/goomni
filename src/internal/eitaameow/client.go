@@ -123,7 +123,7 @@ func New(cfg Config) (*Client, error) {
 	if cfg.PollInterval < time.Second {
 		return nil, errors.New("Eitaa polling interval must be at least one second")
 	}
-	h := http.Client{Timeout: 45 * time.Second}
+	h := http.Client{Timeout: 45 * time.Second, Transport: sharedTransport}
 	if cfg.HTTPClient != nil {
 		h = *cfg.HTTPClient
 	}

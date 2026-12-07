@@ -173,7 +173,8 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 	started = true
 	go func() {
 		defer close(done)
-		timer := time.NewTimer(0)
+		// Spread the first poll so a restart does not start every account at once.
+		timer := time.NewTimer(startupDelay(c.cfg.PollInterval))
 		defer timer.Stop()
 		failures := 0
 		for {
@@ -215,6 +216,12 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 		}
 	}()
 	return nil
+}
+
+// startupDelay is uniform in [0, 5*interval), at most 10 seconds.
+func startupDelay(interval time.Duration) time.Duration {
+	window := min(max(5*interval, time.Millisecond), 10*time.Second)
+	return time.Duration(rand.Int64N(int64(window)))
 }
 
 func pollDelay(base time.Duration) time.Duration {
