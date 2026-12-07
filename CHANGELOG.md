@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.4.7 — 2026-12-07
+
+Eitaa accounts no longer stall together for about 15 minutes when Eitaa
+silently drops a busy connection. Bale and Rubika are unchanged.
+
+- Eitaa clients share a dedicated HTTP/1.1 transport instead of Go's default
+  transport. Earlier versions multiplexed every Eitaa account onto one HTTP/2
+  connection per host. When the provider stopped acknowledging that
+  connection, Go kept it without health pings until the kernel closed it, and
+  every Eitaa RPC timed out after 45 seconds meanwhile. Over HTTP/1.1 a timeout
+  closes only the affected connection, and load spreads over up to 32
+  connections per host.
+- The first inbox poll of each Eitaa connection now starts after a random
+  delay of up to five poll intervals, at most 10 seconds. A restart no longer
+  starts every account at the same moment. Sends and login are not delayed.
+- Limitation: the provider-side condition that drops the connection is not
+  known. A dropped connection still costs the in-flight requests on it one
+  45-second timeout.
+
 ## 2.4.6 — 2026-11-29
 
 Eitaa inbox recovery can now resume when the provider returns an extended

@@ -310,3 +310,14 @@ The public worker also requests renewal for `eitaa_token_updating` and
 `eitaa_updates_expire_token`. Its SHA-256 was
 `60dceb7c2ddc01e21aeceb7ebd4aefd4a8abc9eec0a92aaa8bdebd3826efef54`.
 [Eitaa Web worker](https://web.eitaa.com/mtproto.worker-MrvYg7x-.js)
+
+## Eitaa connection stall on 2026-12-06
+
+A production process with 29 Eitaa accounts used one HTTP/2 connection to
+`hasan.eitaa.ir`. About 13 seconds after the connection opened, the provider
+stopped acknowledging it: a packet capture showed only retransmissions of a
+222-byte segment and no reply or reset. New connections from the same network
+namespace to the same address returned HTTP 200 in about 20 ms. After a
+restart the new connection stalled again within seconds. The provider-side
+cause was not determined. GoOmni 2.4.7 uses HTTP/1.1 for Eitaa so a timeout
+closes the stalled connection.
