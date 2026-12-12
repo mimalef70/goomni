@@ -8,7 +8,7 @@ COPY docs/openapi.yaml /workspace/docs/openapi.yaml
 COPY src/config/settings.go /workspace/src/config/settings.go
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 WORKDIR /src
 COPY src/go.mod src/go.sum ./
 RUN go mod download
