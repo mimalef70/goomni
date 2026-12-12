@@ -20,7 +20,16 @@ message UpdateEnvelope { bytes payload = 1; }
 message ClientMessage { Request request = 1; Ping ping = 2; HandshakeRequest handshake = 3; }
 message ServerMessage { Response response = 1; UpdateEnvelope update = 2; Empty terminate_session = 3; Ping pong = 4; HandshakeResponse handshake = 5; }
 
-message StartPhoneAuthRequest { int64 phone_number = 1; int32 app_id = 2; string api_key = 3; bytes device_hash = 4; string device_title = 5; }
+message StartPhoneAuthRequest {
+  int64 phone_number = 1;
+  int32 app_id = 2;
+  string api_key = 3;
+  bytes device_hash = 4;
+  string device_title = 5;
+  // Bale Web 5.12.0+193962 login. Omitted send_code_type means UNKNOWN.
+  int32 send_code_type = 9;
+  repeated int32 options = 10;
+}
 // Official web 173855: field8 is resend wait, field9 is code lifetime (seconds).
 message StartPhoneAuthResponse { string transaction_hash = 1; bool is_registered = 2; int32 sent_code_type = 5; Int64Value code_expiration_date = 6; int32 next_send_code_type = 7; Int64Value next_send_code_wait_time = 8; Int32Value code_timeout = 9; repeated int32 available_send_code_types = 11; }
 message ValidateCodeRequest { string transaction_hash = 1; string code = 2; BoolValue is_jwt = 3; int32 language = 5; }

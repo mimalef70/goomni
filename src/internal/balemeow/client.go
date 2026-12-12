@@ -25,6 +25,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// DefaultAPIVersion is the Bale Web build used for application metadata.
+// The WebSocket handshake has its own protocol version.
+const DefaultAPIVersion uint32 = 193962
+
 // Options describes endpoint/identity configuration and bounded resource use.
 // AppID and APIKey must be supplied by the operator; there is no bundled key.
 // Endpoint overrides are useful for isolated fake-server tests. API version and
@@ -132,7 +136,7 @@ func New(opts Options) *Client {
 		opts.HandshakeAPIVersion = 1
 	}
 	if opts.APIVersion == 0 {
-		opts.APIVersion = 173855
+		opts.APIVersion = DefaultAPIVersion
 	}
 	if opts.DeviceTitle == "" {
 		opts.DeviceTitle = "GoOmni"

@@ -34,7 +34,7 @@ services:
       BALE_WS_ENDPOINT: ${BALE_WS_ENDPOINT:-wss://next-ws.bale.ai/ws/}
       BALE_APP_ID: ${BALE_APP_ID:-0}
       BALE_API_KEY: ${BALE_API_KEY:-}
-      BALE_API_VERSION: ${BALE_API_VERSION:-173855}
+      BALE_API_VERSION: ${BALE_API_VERSION:-193962}
       EITAA_ENABLED: ${EITAA_ENABLED:-false}
       EITAA_ENDPOINT: ${EITAA_ENDPOINT:-https://hasan.eitaa.ir/eitaa/}
       EITAA_UPLOAD_ENDPOINT: ${EITAA_UPLOAD_ENDPOINT:-https://alzheimer.eitaa.com/eitaa/}

@@ -837,12 +837,15 @@ func (x *ServerMessage) GetHandshake() *HandshakeResponse {
 }
 
 type StartPhoneAuthRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PhoneNumber   int64                  `protobuf:"varint,1,opt,name=phone_number,json=phoneNumber,proto3" json:"phone_number,omitempty"`
-	AppId         int32                  `protobuf:"varint,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
-	ApiKey        string                 `protobuf:"bytes,3,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
-	DeviceHash    []byte                 `protobuf:"bytes,4,opt,name=device_hash,json=deviceHash,proto3" json:"device_hash,omitempty"`
-	DeviceTitle   string                 `protobuf:"bytes,5,opt,name=device_title,json=deviceTitle,proto3" json:"device_title,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	PhoneNumber int64                  `protobuf:"varint,1,opt,name=phone_number,json=phoneNumber,proto3" json:"phone_number,omitempty"`
+	AppId       int32                  `protobuf:"varint,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	ApiKey      string                 `protobuf:"bytes,3,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
+	DeviceHash  []byte                 `protobuf:"bytes,4,opt,name=device_hash,json=deviceHash,proto3" json:"device_hash,omitempty"`
+	DeviceTitle string                 `protobuf:"bytes,5,opt,name=device_title,json=deviceTitle,proto3" json:"device_title,omitempty"`
+	// Bale Web 5.12.0+193962 login. Omitted send_code_type means UNKNOWN.
+	SendCodeType  int32   `protobuf:"varint,9,opt,name=send_code_type,json=sendCodeType,proto3" json:"send_code_type,omitempty"`
+	Options       []int32 `protobuf:"varint,10,rep,packed,name=options,proto3" json:"options,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -910,6 +913,20 @@ func (x *StartPhoneAuthRequest) GetDeviceTitle() string {
 		return x.DeviceTitle
 	}
 	return ""
+}
+
+func (x *StartPhoneAuthRequest) GetSendCodeType() int32 {
+	if x != nil {
+		return x.SendCodeType
+	}
+	return 0
+}
+
+func (x *StartPhoneAuthRequest) GetOptions() []int32 {
+	if x != nil {
+		return x.Options
+	}
+	return nil
 }
 
 // Official web 173855: field8 is resend wait, field9 is code lifetime (seconds).
@@ -8969,14 +8986,17 @@ const file_wire_bale_proto_rawDesc = "" +
 	"\x06update\x18\x02 \x01(\v2%.gobale.bale.reference.UpdateEnvelopeR\x06update\x12I\n" +
 	"\x11terminate_session\x18\x03 \x01(\v2\x1c.gobale.bale.reference.EmptyR\x10terminateSession\x12/\n" +
 	"\x04pong\x18\x04 \x01(\v2\x1b.gobale.bale.reference.PingR\x04pong\x12F\n" +
-	"\thandshake\x18\x05 \x01(\v2(.gobale.bale.reference.HandshakeResponseR\thandshake\"\xae\x01\n" +
+	"\thandshake\x18\x05 \x01(\v2(.gobale.bale.reference.HandshakeResponseR\thandshake\"\xee\x01\n" +
 	"\x15StartPhoneAuthRequest\x12!\n" +
 	"\fphone_number\x18\x01 \x01(\x03R\vphoneNumber\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\x05R\x05appId\x12\x17\n" +
 	"\aapi_key\x18\x03 \x01(\tR\x06apiKey\x12\x1f\n" +
 	"\vdevice_hash\x18\x04 \x01(\fR\n" +
 	"deviceHash\x12!\n" +
-	"\fdevice_title\x18\x05 \x01(\tR\vdeviceTitle\"\xee\x03\n" +
+	"\fdevice_title\x18\x05 \x01(\tR\vdeviceTitle\x12$\n" +
+	"\x0esend_code_type\x18\t \x01(\x05R\fsendCodeType\x12\x18\n" +
+	"\aoptions\x18\n" +
+	" \x03(\x05R\aoptions\"\xee\x03\n" +
 	"\x16StartPhoneAuthResponse\x12)\n" +
 	"\x10transaction_hash\x18\x01 \x01(\tR\x0ftransactionHash\x12#\n" +
 	"\ris_registered\x18\x02 \x01(\bR\fisRegistered\x12$\n" +

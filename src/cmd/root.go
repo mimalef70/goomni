@@ -57,7 +57,7 @@ func NewCommand() *cobra.Command {
 	flags.String("ws-endpoint", "wss://next-ws.bale.ai/ws/", "Bale WebSocket endpoint")
 	flags.Uint32("bale-app-id", 0, "Verified Bale client application ID")
 	flags.String("bale-api-key", "", "Verified Bale client application key")
-	flags.Uint32("bale-api-version", 173855, "Bale API version")
+	flags.Uint32("bale-api-version", balemeow.DefaultAPIVersion, "Bale API version")
 	flags.Bool("eitaa-enabled", false, "Enable the native Eitaa adapter (live verification pending)")
 	flags.String("eitaa-endpoint", "https://hasan.eitaa.ir/eitaa/", "Eitaa HTTP TL endpoint")
 	flags.String("eitaa-upload-endpoint", "https://alzheimer.eitaa.com/eitaa/", "Eitaa upload endpoint")
@@ -297,7 +297,7 @@ func initializeWithClient(dir string, publicWebClient bool) error {
 	if e := writePrivate(keyPath, []byte(base64.StdEncoding.EncodeToString(key)+"\n")); e != nil {
 		return e
 	}
-	body := fmt.Sprintf("APP_HOST=127.0.0.1\nAPP_PORT=3000\nAPP_BASIC_AUTH=admin:%s\nAPP_MASTER_KEY_FILE=master.key\nAPP_DATABASE=storages/goomni.db\nAPP_MEDIA_ROOT=storages/media\n# Configure a verified Bale client identity before login.\nBALE_APP_ID=0\nBALE_API_KEY=\nBALE_API_VERSION=173855\n", base64.RawURLEncoding.EncodeToString(password))
+	body := fmt.Sprintf("APP_HOST=127.0.0.1\nAPP_PORT=3000\nAPP_BASIC_AUTH=admin:%s\nAPP_MASTER_KEY_FILE=master.key\nAPP_DATABASE=storages/goomni.db\nAPP_MEDIA_ROOT=storages/media\n# Configure a verified Bale client identity before login.\nBALE_APP_ID=0\nBALE_API_KEY=\nBALE_API_VERSION=%d\n", base64.RawURLEncoding.EncodeToString(password), balemeow.DefaultAPIVersion)
 	if publicWebClient {
 		body = strings.ReplaceAll(body, "BALE_APP_ID=0\nBALE_API_KEY=\n", fmt.Sprintf("BALE_APP_ID=%d\nBALE_API_KEY=%s\n", config.PublicWebAppID, config.PublicWebAPIKey))
 	}

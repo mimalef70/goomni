@@ -14,6 +14,8 @@ func TestInitPublicWebIdentityRequiresOptIn(t *testing.T) {
 	require.NoError(t, initializeWithClient(dir, true))
 	b, err := os.ReadFile(filepath.Join(dir, ".env"))
 	require.NoError(t, err)
+	require.Contains(t, string(b), "BALE_API_VERSION=193962\n")
+	require.Equal(t, "193962", NewCommand().PersistentFlags().Lookup("bale-api-version").DefValue)
 	require.Contains(t, string(b), "BALE_APP_ID=4\n")
 	require.Contains(t, string(b), "BALE_API_KEY="+config.PublicWebAPIKey+"\n")
 }

@@ -1071,7 +1071,8 @@
       "notes": [
         "native phone/OTP login",
         "native phone/OTP login; no QR contract",
-        "native phone/OTP login; submit code through /login/code"
+        "native phone/OTP login; submit code through /login/code",
+        "2026-12-12: one controlled account completed native six-digit OTP login with Bale Web build 193962, send_code_type=1 and options=[0,1]. Updating the version alone did not restore delivery. The options were tested together."
       ],
       "verification": [
         "two-account live + offline"

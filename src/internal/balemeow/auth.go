@@ -53,7 +53,21 @@ func (c *Client) StartAuth(ctx context.Context, phone string) (domains.Challenge
 	}
 	hashBytes, _ := hex.DecodeString(hash)
 	number, _ := strconv.ParseInt(normalized, 10, 64)
-	result, err := c.unary(ctx, "StartPhoneAuth", &wire.StartPhoneAuthRequest{PhoneNumber: number, AppId: int32(c.opts.AppID), ApiKey: c.opts.APIKey, DeviceHash: hashBytes, DeviceTitle: c.opts.DeviceTitle})
+	// Match the explicit delivery preference and packed options in Bale Web 5.12.0.
+	const (
+		sendCodeDefault        = 1
+		supportTelegramGateway = 0
+		sixDigitOTP            = 1
+	)
+	result, err := c.unary(ctx, "StartPhoneAuth", &wire.StartPhoneAuthRequest{
+		PhoneNumber:  number,
+		AppId:        int32(c.opts.AppID),
+		ApiKey:       c.opts.APIKey,
+		DeviceHash:   hashBytes,
+		DeviceTitle:  c.opts.DeviceTitle,
+		SendCodeType: sendCodeDefault,
+		Options:      []int32{supportTelegramGateway, sixDigitOTP},
+	})
 	if err != nil {
 		return domains.Challenge{}, err
 	}

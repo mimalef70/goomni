@@ -1,6 +1,7 @@
 package balemeow
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/mimalef70/goomni/src/domains"
 	"github.com/mimalef70/goomni/src/internal/balemeow/wire"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -152,6 +154,29 @@ func TestAuthNativeGRPCWeb(t *testing.T) {
 		var result proto.Message
 		switch {
 		case strings.HasSuffix(r.URL.Path, "StartPhoneAuth"):
+			if r.Header.Get("app_version") != "193962" || r.Header.Get("mt_app_version") != "193962" {
+				t.Error("unexpected Bale Web build in authentication headers")
+			}
+			// Check the literal field numbers and packed values independently
+			// of the generated schema and protobuf field ordering.
+			var delivery, options []byte
+			for data := body[5:]; len(data) > 0; {
+				field, _, n := protowire.ConsumeField(data)
+				if n < 0 {
+					t.Error(protowire.ParseError(n))
+					return
+				}
+				switch field {
+				case 9:
+					delivery = append(delivery, data[:n]...)
+				case 10:
+					options = append(options, data[:n]...)
+				}
+				data = data[n:]
+			}
+			if !bytes.Equal(delivery, []byte{0x48, 1}) || !bytes.Equal(options, []byte{0x52, 2, 0, 1}) {
+				t.Error("missing or incorrect Bale OTP delivery type or options")
+			}
 			req := &wire.StartPhoneAuthRequest{}
 			if decode(body[5:], req) != nil {
 				t.Error("decode")
@@ -166,7 +191,7 @@ func TestAuthNativeGRPCWeb(t *testing.T) {
 				t.Error("decode")
 			}
 			transactionHash = req.TransactionHash
-			if req.Code != "12345" || !req.IsJwt.Value {
+			if req.Code != "123456" || !req.IsJwt.Value {
 				t.Error("code mismatch")
 			}
 			result = &wire.AuthResponse{User: &wire.User{Id: 12345}, Jwt: &wire.StringValue{Value: "synthetic-token"}}
@@ -187,7 +212,7 @@ func TestAuthNativeGRPCWeb(t *testing.T) {
 	if challenge.State != "awaiting_code" || challenge.ID == "synthetic-transaction" {
 		t.Fatal("provider auth hash must not be public challenge ID")
 	}
-	session, err := c.SubmitCode(context.Background(), challenge.ID, "۱۲۳۴۵")
+	session, err := c.SubmitCode(context.Background(), challenge.ID, "۱۲۳۴۵۶")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,7 @@ command-line arguments, logs and public issues.
 | `APP_MASTER_KEY` | `--master-key` | empty; required without key file | Base64-encoded 32-byte encryption key |
 | `BALE_APP_ID` | `--bale-app-id` | `0` | Verified client application ID; login requires 1–2147483647 |
 | `BALE_API_KEY` | `--bale-api-key` | empty | Matching client application key; required for login |
-| `BALE_API_VERSION` | `--bale-api-version` | `173855` | Reviewed web-client API version |
+| `BALE_API_VERSION` | `--bale-api-version` | `193962` | Bale Web 5.12.0 build used for application metadata |
 | `BALE_GRPC_ENDPOINT` | `--grpc-endpoint` | `https://next-ws.bale.ai` | gRPC-Web endpoint |
 | `BALE_WS_ENDPOINT` | `--ws-endpoint` | `wss://next-ws.bale.ai/ws/` | WebSocket endpoint |
 | `EITAA_ENABLED` | `--eitaa-enabled` | `false` | Opt in to the native Eitaa adapter; live acceptance pending |
@@ -67,8 +67,13 @@ media are not application-encrypted. Protect the data directory and backups.
 `goomni init --bale-web-client` explicitly opts in to the public application
 identity shipped by the reviewed Bale web client. It does not copy a browser
 session or authenticate an account. Omit the flag to configure another verified
-identity locally. Changing API-version or endpoint values does not establish
-protocol compatibility.
+identity locally.
+
+For existing installations, check for a pinned `BALE_API_VERSION` in the
+environment or `.env`. Set it to `193962` or remove the override to use the
+new default. The updated gateway also sends the delivery type and OTP options
+in `StartPhoneAuth`. Changing the version alone on an older binary did not
+restore code delivery in the 2026-12-12 login test.
 
 `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` apply to provider/webhook transports;
 they have no GoOmni CLI flags. Media fetched from a caller-supplied URL uses direct,
