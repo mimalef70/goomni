@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.4.8 — 2026-12-12
+
+Bale login can receive a six-digit code again when the provider previously
+sent an unsupported-version notice instead of a code.
+
+- GoOmni now requests the default delivery method and advertises support for
+  Telegram Gateway and six-digit codes in `StartPhoneAuth`. The default Bale
+  Web build is `193962` (5.12.0).
+- Upgrade the gateway and remove any override of `BALE_API_VERSION` or set it
+  to `193962`. Changing the version alone on the old binary did not restore
+  code delivery in the live test.
+- One controlled account completed login, received a direct message and
+  sent a response. Both messages matched the remote history. The delivery
+  options were tested together. Separate `PROVIDER_INVALID_ARGUMENT` errors
+  on some direct sends remain unresolved.
+- Update Go to 1.26.12 and `golang.org/x/net` to v0.64.0 for security
+  fixes in HTTP, multipart parsing and internationalized domain handling.
+
 ## 2.4.7 — 2026-12-07
 
 Eitaa accounts no longer stall together for about 15 minutes when Eitaa

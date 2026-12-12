@@ -321,3 +321,19 @@ namespace to the same address returned HTTP 200 in about 20 ms. After a
 restart the new connection stalled again within seconds. The provider-side
 cause was not determined. GoOmni 2.4.7 uses HTTP/1.1 for Eitaa so a timeout
 closes the stalled connection.
+
+## Bale phone login on 2026-12-12
+
+[Bale Web](https://web.bale.ai/) displayed version 5.12.0 (193962) and
+contacted `https://next-ws.bale.ai/bale.auth.v1.Auth/StartPhoneAuth`.
+The [login form](https://web.bale.ai/static/js/async/Login.f7ef2d7d0e.js)
+selects the default delivery type. The [web client](https://web.bale.ai/static/js/index.d1446cb5b7.js)
+encodes it as field 9 (value 1) and packs two options into field 10
+(Telegram Gateway support, 0, and six-digit codes, 1).
+
+A controlled native login with the new build number alone still produced
+an unsupported-version notice. With both fields present at build 193962,
+the account received a six-digit code and authenticated. A direct message
+arrived as an incoming event, and the reply received a provider acknowledgement.
+Both message IDs and bodies matched the remote history. This test did not
+isolate the effect of each option or establish the cause of other send failures.

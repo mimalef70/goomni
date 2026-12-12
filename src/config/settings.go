@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const AppVersion = "2.4.7"
+const AppVersion = "2.4.8"
 
 type Settings struct {
 	RubikaDirectMessagesOnly                                                                      bool

@@ -8,7 +8,7 @@ COPY docs/openapi.yaml /workspace/docs/openapi.yaml
 COPY src/config/settings.go /workspace/src/config/settings.go
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS build
 WORKDIR /src
 COPY src/go.mod src/go.sum ./
 RUN go mod download
@@ -20,7 +20,7 @@ RUN mkdir -p /runtime/storages && touch /runtime/storages/.keep
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -tags purego -trimpath -ldflags='-s -w' -o /goomni .
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
-ARG VERSION=2.4.7
+ARG VERSION=2.4.8
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="GoOmni" \
       org.opencontainers.image.description="Native Go multi-messenger gateway with REST APIs and durable webhooks" \
