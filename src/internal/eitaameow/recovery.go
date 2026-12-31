@@ -111,13 +111,15 @@ type RecoveryReport struct {
 	RetryAfter                  time.Duration
 }
 
+var reasonDigits = regexp.MustCompile(`[0-9]+`)
 var providerReasonShape = regexp.MustCompile(`^[A-Z][A-Z_]{2,63}$`)
 
 // providerReason keeps the provider's numeric code and an enum-like error name.
-// Digits may carry an ID and free text may carry anything, so both are dropped.
+// Digits may carry an ID, so each run becomes N, as in FILE_REFERENCE_N_EXPIRED.
+// Free text may carry anything, so it is dropped.
 func providerReason(o object) string {
 	reason := "code_" + strconv.FormatInt(o.num("code"), 10)
-	if text := o.str("text"); providerReasonShape.MatchString(text) {
+	if text := reasonDigits.ReplaceAllString(o.str("text"), "N"); providerReasonShape.MatchString(text) {
 		reason += ":" + text
 	}
 	return reason

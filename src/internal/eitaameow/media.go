@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"path/filepath"
 	"strconv"
@@ -266,6 +267,23 @@ type cancelReader struct {
 }
 
 func (r *cancelReader) Close() error { r.cancel(); return r.PipeReader.Close() }
+
+// reportDownloadFailure logs why Eitaa's file server did not return a file. The
+// HTTP response has already started by then, so callers see only a failed transfer.
+func (c *Client) reportDownloadFailure(ctx context.Context, err error) {
+	if err == nil || errors.Is(ctx.Err(), context.Canceled) {
+		return // finished, or the caller stopped reading
+	}
+	c.reportRecovery("upload.getFile", "download_failed", "DOWNLOAD_FAILED", err, 0, 0)
+}
+
+func fileResponseError(o object) error {
+	if o.str("_") != "upload.file" {
+		return syncError(protocolError(), "response:"+o.str("_"))
+	}
+	return syncError(protocolError(), "file_size")
+}
+
 func (c *Client) Download(ctx context.Context, m domains.ProviderMedia) (io.ReadCloser, error) {
 	var ref mediaReference
 	if m.Provider != domains.ProviderEitaa || m.Version != 1 || len(m.Data) > 128<<10 || json.Unmarshal(m.Data, &ref) != nil || m.Size < 1 || m.Size > c.cfg.MaxMediaBytes || ref.ID == 0 || strconv.FormatInt(ref.ID, 10) != m.FileID || (ref.Kind != "document" && ref.Kind != "photo") || len(ref.Reference) > 64<<10 {
@@ -286,7 +304,10 @@ func (c *Client) Download(ctx context.Context, m domains.ProviderMedia) (io.Read
 	go func() {
 		defer cancel()
 		var result error
-		defer func() { writer.CloseWithError(result) }()
+		defer func() {
+			c.reportDownloadFailure(streamCtx, result)
+			writer.CloseWithError(result)
+		}()
 		for offset := int64(0); offset < m.Size; {
 			limit := min(int64(512<<10), m.Size-offset)
 			o, e := c.invoke(streamCtx, "upload.getFile", object{"location": location, "offset": offset, "limit": limit}, false, false)
@@ -296,7 +317,7 @@ func (c *Client) Download(ctx context.Context, m domains.ProviderMedia) (io.Read
 			}
 			data, ok := o["bytes"].([]byte)
 			if o.str("_") != "upload.file" || !ok || len(data) == 0 || int64(len(data)) > limit {
-				result = protocolError()
+				result = fileResponseError(o)
 				return
 			}
 			if _, e = writer.Write(data); e != nil {

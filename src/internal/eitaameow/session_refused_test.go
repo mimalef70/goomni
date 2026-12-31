@@ -49,7 +49,7 @@ func TestRefusedRenewalAsksForSignInAndKeepsSession(t *testing.T) {
 func TestProviderReasonDropsPrivateText(t *testing.T) {
 	for text, want := range map[string]string{
 		"USER_DEACTIVATED":      "code_400:USER_DEACTIVATED",
-		"PEER_98912345678":      "code_400",
+		"PEER_98912345678":      "code_400:PEER_N",
 		"token abc for user 42": "code_400",
 		"":                      "code_400",
 	} {

@@ -95,10 +95,12 @@ func (c *Client) DownloadAvatar(ctx context.Context, user domains.Peer, size str
 		remaining := min(int64(512<<10), length-int64(len(body)))
 		response, err = c.invoke(ctx, "upload.getFile", object{"location": location, "offset": len(body), "limit": remaining}, false, false)
 		if err != nil {
+			c.reportDownloadFailure(ctx, err)
 			return nil, domains.AvatarInfo{}, avatarError(err)
 		}
 		chunk, ok := response["bytes"].([]byte)
 		if response.str("_") != "upload.file" || !ok || len(chunk) == 0 || int64(len(chunk)) > remaining {
+			c.reportDownloadFailure(ctx, fileResponseError(response))
 			return nil, domains.AvatarInfo{}, avatarInvalid()
 		}
 		body = append(body, chunk...)

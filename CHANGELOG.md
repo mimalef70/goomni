@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.4 — 2027-01-01
+
+Shows why Eitaa refuses a file download. The storage schema is unchanged.
+
+- Failed Eitaa file and avatar downloads are logged as `Eitaa recovery` with
+  `action=download_failed` and the exact reason, without file or contact details.
+
 ## 2.5.3 — 2027-01-01
 
 Fixes Eitaa accounts that stopped syncing because their session could not be renewed.

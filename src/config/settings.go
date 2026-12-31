@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const AppVersion = "2.5.3"
+const AppVersion = "2.5.4"
 
 // History older than these ages is deleted unless configured otherwise.
 const (

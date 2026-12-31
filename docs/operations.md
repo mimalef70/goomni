@@ -216,7 +216,8 @@ provider failures, batch acceptance failures, session checks and reconnects.
 `Eitaa recovery` logs carry a `reason`, such as
 `SESSION_RENEWAL_REJECTED:code_401:INVALID_LOGIN` or
 `PROVIDER_PROTOCOL_ERROR:update:updateNewMessage`. Provider text is logged only when
-it is an uppercase name without digits. A `decode` reason names the method, the first
+it is an uppercase name; digits in it become `N`. `action=download_failed` gives the
+reason a file or avatar could not be read from Eitaa. A `decode` reason names the method, the first
 response type, its size and the field where decoding stopped; an unknown type appears
 as its four-byte number. `action=skipped` means one invalid read receipt was dropped
 so the messages around it could continue. After three refused session checks in a
