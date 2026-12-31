@@ -113,6 +113,10 @@ func (s *Store) appendEventTx(ctx context.Context, tx *sql.Tx, d domains.Device,
 	if event.Time.IsZero() {
 		event.Time = stamp(now())
 	}
+	// A pruned event was already accepted once; replaying it is still a duplicate.
+	if pruned, e := eventPrunedTx(ctx, tx, event.ID); e != nil || pruned {
+		return false, e
+	}
 	body, e := marshal(event)
 	if e != nil {
 		return false, e

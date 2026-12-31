@@ -35,6 +35,10 @@ events, in the migration transaction. It does not rewrite event or webhook bodie
 sessions, request IDs or operation states. Allow temporary disk space and startup
 time for this one-time backfill on a large journal. A schema version prevents an
 incompatible binary from opening the data; it does not imply parallel APIs.
+Schema 10 adds a table and an index for history retention. After the upgrade,
+GoOmni starts deleting delivered webhooks older than 3 days and events older than 30
+days (7 for unsubscribed types). To keep them, set the `APP_*_RETENTION_DAYS`
+settings to `0` **before** the first start. Binaries up to 2.4.8 cannot open a schema-10 database.
 Restoring a binary that requires an older storage schema needs its matching
 pre-upgrade snapshot. The 2.4.0 to 2.4.2 updates keep storage schema 9. In
 2.4.2, Rubika story replies arrive as `kind: story_reply` with a body and a
@@ -151,6 +155,6 @@ synchronized inbox merely because new messages arrive.
 For rollback, stop GoOmni, restore the **complete pre-upgrade snapshot** and its
 matching master key/configuration, then start exactly one owner using the old
 binary/image. A binary requiring an older storage schema must not open the
-schema-9 database. Retain the
+upgraded database. Retain the
 post-upgrade data separately if new work was accepted; restoring an older snapshot
 alone cannot include that later work.

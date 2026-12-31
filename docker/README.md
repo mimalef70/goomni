@@ -68,8 +68,9 @@ matching pre-upgrade snapshot.
 
 New installations use `goomni-data` and `/app/storages/goomni.db`. Run exactly one
 process per database/media root. Sessions and stored secrets are encrypted;
-ordinary event bodies and media require filesystem/volume protection. History
-and registered media have no automatic expiry. Back up the full storage and
+ordinary event bodies and media require filesystem/volume protection. Old
+event and webhook history is deleted by default; the `APP_*_RETENTION_DAYS`
+settings change that. Registered media does not expire. Back up the full storage and
 matching master key, and monitor disk usage.
 
 ## Verified scope

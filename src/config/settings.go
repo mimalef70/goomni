@@ -7,11 +7,19 @@ import (
 	"github.com/spf13/viper"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
-const AppVersion = "2.4.8"
+const AppVersion = "2.5.0"
+
+// History older than these ages is deleted unless configured otherwise.
+const (
+	DefaultDeliveryRetentionDays          = 3
+	DefaultEventRetentionDays             = 30
+	DefaultUnsubscribedEventRetentionDays = 7
+)
 
 type Settings struct {
 	RubikaDirectMessagesOnly                                                                      bool
@@ -34,6 +42,7 @@ type Settings struct {
 	WebhookMergeGlobal                                                                            bool
 	MaxMediaBytes                                                                                 int64
 	SendWait                                                                                      time.Duration
+	DeliveryRetention, EventRetention, UnsubscribedEventRetention                                 time.Duration
 	SendWorkers, WebhookWorkers, ReconnectWorkers, MediaWorkers, QueueLimit, ConnectionQueueLimit int
 }
 
@@ -82,6 +91,26 @@ func Load(v *viper.Viper) (Settings, error) {
 		if *option.value < 1 || *option.value > option.max {
 			return s, fmt.Errorf("%s must be between 1 and %d", option.name, option.max)
 		}
+	}
+	for _, option := range []struct {
+		name     string
+		value    *time.Duration
+		fallback int
+	}{
+		{"delivery-retention-days", &s.DeliveryRetention, DefaultDeliveryRetentionDays}, {"event-retention-days", &s.EventRetention, DefaultEventRetentionDays}, {"unsubscribed-event-retention-days", &s.UnsubscribedEventRetention, DefaultUnsubscribedEventRetentionDays},
+	} {
+		days := option.fallback
+		if v.IsSet(option.name) {
+			// Reject typos instead of silently deleting on another schedule.
+			var err error
+			if days, err = strconv.Atoi(strings.TrimSpace(v.GetString(option.name))); err != nil {
+				return s, fmt.Errorf("%s must be a whole number of days", option.name)
+			}
+		}
+		if days < 0 || days > 3650 {
+			return s, fmt.Errorf("%s must be between 0 and 3650 (0 keeps history forever)", option.name)
+		}
+		*option.value = time.Duration(days) * 24 * time.Hour
 	}
 	raw := strings.TrimSpace(v.GetString("master-key"))
 	if file := v.GetString("master-key-file"); file != "" {

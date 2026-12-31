@@ -80,7 +80,10 @@ func NewCommand() *cobra.Command {
 	flags.Int("media-workers", 4, "Maximum concurrent media transfers")
 	flags.Int("queue-limit", 1000, "Maximum queued, in-flight and unknown sends across accounts")
 	flags.Int("connection-queue-limit", 100, "Maximum queued, in-flight and unknown sends per connection")
-	bindings := map[string]string{"rubika-enabled": "RUBIKA_ENABLED", "rubika-direct-messages-only": "RUBIKA_DIRECT_MESSAGES_ONLY", "rubika-discovery-endpoint": "RUBIKA_DISCOVERY_ENDPOINT", "rubika-api-endpoint": "RUBIKA_API_ENDPOINT", "rubika-socket-endpoint": "RUBIKA_SOCKET_ENDPOINT", "eitaa-enabled": "EITAA_ENABLED", "eitaa-endpoint": "EITAA_ENDPOINT", "eitaa-upload-endpoint": "EITAA_UPLOAD_ENDPOINT", "eitaa-download-endpoint": "EITAA_DOWNLOAD_ENDPOINT", "eitaa-api-id": "EITAA_API_ID", "eitaa-api-hash": "EITAA_API_HASH", "eitaa-poll-interval": "EITAA_POLL_INTERVAL", "ui-enabled": "APP_UI_ENABLED", "ui-public-origin": "APP_UI_PUBLIC_ORIGIN", "host": "APP_HOST", "port": "APP_PORT", "basic-auth": "APP_BASIC_AUTH", "base-path": "APP_BASE_PATH", "database": "APP_DATABASE", "media-root": "APP_MEDIA_ROOT", "master-key": "APP_MASTER_KEY", "master-key-file": "APP_MASTER_KEY_FILE", "grpc-endpoint": "BALE_GRPC_ENDPOINT", "ws-endpoint": "BALE_WS_ENDPOINT", "bale-app-id": "BALE_APP_ID", "bale-api-key": "BALE_API_KEY", "bale-api-version": "BALE_API_VERSION", "webhook": "APP_WEBHOOK", "webhook-secret": "APP_WEBHOOK_SECRET", "webhook-device-merge-global": "APP_WEBHOOK_DEVICE_MERGE_GLOBAL", "max-media-bytes": "APP_MAX_MEDIA_BYTES", "send-workers": "APP_SEND_WORKERS", "webhook-workers": "APP_WEBHOOK_WORKERS", "reconnect-workers": "APP_RECONNECT_WORKERS", "media-workers": "APP_MEDIA_WORKERS", "queue-limit": "APP_QUEUE_LIMIT", "connection-queue-limit": "APP_CONNECTION_QUEUE_LIMIT"}
+	flags.Int("delivery-retention-days", config.DefaultDeliveryRetentionDays, "Delete delivered webhook records after this many days (0 keeps them)")
+	flags.Int("event-retention-days", config.DefaultEventRetentionDays, "Delete stored events after this many days (0 keeps them)")
+	flags.Int("unsubscribed-event-retention-days", config.DefaultUnsubscribedEventRetentionDays, "Delete events the device webhook does not select after this many days (0 keeps them)")
+	bindings := map[string]string{"delivery-retention-days": "APP_DELIVERY_RETENTION_DAYS", "event-retention-days": "APP_EVENT_RETENTION_DAYS", "unsubscribed-event-retention-days": "APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS", "rubika-enabled": "RUBIKA_ENABLED", "rubika-direct-messages-only": "RUBIKA_DIRECT_MESSAGES_ONLY", "rubika-discovery-endpoint": "RUBIKA_DISCOVERY_ENDPOINT", "rubika-api-endpoint": "RUBIKA_API_ENDPOINT", "rubika-socket-endpoint": "RUBIKA_SOCKET_ENDPOINT", "eitaa-enabled": "EITAA_ENABLED", "eitaa-endpoint": "EITAA_ENDPOINT", "eitaa-upload-endpoint": "EITAA_UPLOAD_ENDPOINT", "eitaa-download-endpoint": "EITAA_DOWNLOAD_ENDPOINT", "eitaa-api-id": "EITAA_API_ID", "eitaa-api-hash": "EITAA_API_HASH", "eitaa-poll-interval": "EITAA_POLL_INTERVAL", "ui-enabled": "APP_UI_ENABLED", "ui-public-origin": "APP_UI_PUBLIC_ORIGIN", "host": "APP_HOST", "port": "APP_PORT", "basic-auth": "APP_BASIC_AUTH", "base-path": "APP_BASE_PATH", "database": "APP_DATABASE", "media-root": "APP_MEDIA_ROOT", "master-key": "APP_MASTER_KEY", "master-key-file": "APP_MASTER_KEY_FILE", "grpc-endpoint": "BALE_GRPC_ENDPOINT", "ws-endpoint": "BALE_WS_ENDPOINT", "bale-app-id": "BALE_APP_ID", "bale-api-key": "BALE_API_KEY", "bale-api-version": "BALE_API_VERSION", "webhook": "APP_WEBHOOK", "webhook-secret": "APP_WEBHOOK_SECRET", "webhook-device-merge-global": "APP_WEBHOOK_DEVICE_MERGE_GLOBAL", "max-media-bytes": "APP_MAX_MEDIA_BYTES", "send-workers": "APP_SEND_WORKERS", "webhook-workers": "APP_WEBHOOK_WORKERS", "reconnect-workers": "APP_RECONNECT_WORKERS", "media-workers": "APP_MEDIA_WORKERS", "queue-limit": "APP_QUEUE_LIMIT", "connection-queue-limit": "APP_CONNECTION_QUEUE_LIMIT"}
 	for flag, env := range bindings {
 		_ = v.BindPFlag(flag, flags.Lookup(flag))
 		_ = v.BindEnv(flag, env)
@@ -289,6 +292,8 @@ func run(parent context.Context, cfg config.Settings) error {
 		return e
 	}
 	server.StartMetrics(ctx)
+	stopRetention := startRetention(ctx, st, storage.RetentionPolicy{Deliveries: cfg.DeliveryRetention, Events: cfg.EventRetention, UnsubscribedEvents: cfg.UnsubscribedEventRetention, GlobalWebhooks: cfg.WebhookMergeGlobal && len(cfg.Webhooks) > 0})
+	defer stopRetention()
 	addr := net.JoinHostPort(cfg.Host, fmt.Sprint(cfg.Port))
 	logrus.WithFields(logrus.Fields{"address": addr, "version": config.AppVersion, "release_stage": config.ReleaseStage(config.AppVersion)}).Info("GoOmni starting")
 	done := make(chan error, 1)
@@ -300,6 +305,27 @@ func run(parent context.Context, cfg config.Settings) error {
 		c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		return server.App.ShutdownWithContext(c)
+	}
+}
+
+// startRetention returns a stop function that waits for the current batch.
+func startRetention(ctx context.Context, st *storage.Store, policy storage.RetentionPolicy) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		st.RunRetention(ctx, policy, func(result storage.RetentionResult, err error) {
+			log := logrus.WithFields(logrus.Fields{"deliveries": result.Deliveries, "events": result.Events})
+			if err != nil {
+				log.WithField("code", "HISTORY_RETENTION_DEFERRED").Warn("History retention deferred")
+				return
+			}
+			log.Info("Expired history removed")
+		})
+	}()
+	return func() {
+		cancel()
+		<-done
 	}
 }
 func initialize(dir string) error { return initializeWithClient(dir, false) }

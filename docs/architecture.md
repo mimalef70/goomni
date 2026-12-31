@@ -111,8 +111,12 @@ These are **event summaries**, not reconstructed final chat transcripts. Edits,
 deletes and receipts remain independent events and contribute to the existing
 event count. Search remains scoped to stored, reviewed message/caption fields;
 it performs no provider history import. Exact substring search can still scan
-the selected account's candidate events. No FTS engine, retention deletion or
-second database is added.
+the selected account's candidate events. No FTS engine or second database is added.
+
+Schema 10 adds history retention. A deleted event leaves a 32-byte
+identity in `pruned_events`, checked in the transaction that accepts events, so
+duplicate protection does not depend on keeping the body. See
+[Retention and disk use](operations.md#retention-and-disk-use).
 
 GoOmni 2.3.0 uses schema 8. GoOmni 2.4.0 uses schema 9
 to backfill the summary and replace the peer/time index transactionally. The

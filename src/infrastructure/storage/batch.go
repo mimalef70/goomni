@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 	"unicode/utf8"
 
@@ -110,7 +112,11 @@ func (s *Store) AppendBatch(ctx context.Context, conn string, batch domains.Even
 			return 0, domains.E("INVALID_ACCEPTANCE_PROOF", "acceptance proof is not supported for this connection and batch", 502)
 		}
 		var body string
-		if err = tx.QueryRowContext(ctx, `SELECT body FROM events WHERE connection_id=? AND id=?`, conn, id).Scan(&body); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT body FROM events WHERE connection_id=? AND id=?`, conn, id).Scan(&body); errors.Is(err, sql.ErrNoRows) {
+			// Every batch event was accepted above, so a missing body was pruned.
+			// Its evidence is gone; the operation keeps its honest unknown state.
+			continue
+		} else if err != nil {
 			return 0, err
 		}
 		event, err := storedMessageProof(body)

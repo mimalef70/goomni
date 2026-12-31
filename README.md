@@ -241,6 +241,7 @@ identity; it does not authenticate an account or reuse a browser session.
 | `APP_MAX_MEDIA_BYTES` | `67108864` (64 MiB) | Set the maximum size of an uploaded/downloaded file. |
 | `APP_QUEUE_LIMIT` | `1000` | Bound queued, sending and unknown operations across the gateway. |
 | `APP_CONNECTION_QUEUE_LIMIT` | `100` | Bound those operations within one connection. |
+| `APP_DELIVERY_RETENTION_DAYS`, `APP_EVENT_RETENTION_DAYS`, `APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS` | `3`, `30`, `7` | Days before [old webhook and event history](docs/operations.md#retention-and-disk-use) is deleted; `0` keeps it forever. |
 | `APP_WEBHOOK` / `APP_WEBHOOK_SECRET` | Empty | Configure global fallback webhook destinations and their signing secret. |
 
 See the [full configuration reference](docs/operations.md#configuration-reference)
@@ -441,7 +442,7 @@ permissions, error handling and durable submissions.
 - **Connection is not synchronization.** Authentication, transport and recovery are separate states. Inspect gaps; initial login does not import the complete old inbox.
 - **An uncertain send stays uncertain.** `unknown` work is never blindly resent. Text similarity or an unverified own-message event is not proof of success.
 - **Logout is not data erasure.** Logout/deletion cancels unsent work and removes local sessions; ambiguous operations and audit history remain. Panel sign-out only ends the browser session.
-- **History and registered media have no automatic expiry.** Only provably owned unused temporary uploads are cleaned. Monitor disk space and make manual backups.
+- **Old history is deleted by default.** Delivered webhooks go after 3 days and events after at most 30; the retention settings change this. Registered media does not expire; only provably owned unused temporary uploads are cleaned. Monitor disk space and make manual backups.
 - **Health and readiness differ.** `/health` is public liveness; authenticated `/ready` checks storage. Neither proves every account is synchronized. `/metrics` is authenticated.
 - **Capacity must be measured.** Worker/queue limits bound resources. Synthetic tests do not guarantee a particular number of live Bale accounts, provider availability or throughput.
 

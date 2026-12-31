@@ -55,6 +55,9 @@ command-line arguments, logs and public issues.
 | `APP_MEDIA_WORKERS` | `--media-workers` | `4` | 1–64 shared media transfer slots |
 | `APP_QUEUE_LIMIT` | `--queue-limit` | `1000` | 1–100000 queued, sending and unknown operations globally |
 | `APP_CONNECTION_QUEUE_LIMIT` | `--connection-queue-limit` | `100` | 1–100000 queued, sending and unknown operations per immutable connection; enforced alongside the global limit |
+| `APP_DELIVERY_RETENTION_DAYS` | `--delivery-retention-days` | `3` | Delete delivered webhook records after 1–3650 days; `0` keeps them |
+| `APP_EVENT_RETENTION_DAYS` | `--event-retention-days` | `30` | Delete stored events after 1–3650 days, once no delivery needs them; `0` keeps them |
+| `APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS` | `--unsubscribed-event-retention-days` | `7` | Delete event types the device webhook does not select after 1–3650 days; `0` applies only the event retention |
 | `APP_MAX_MEDIA_BYTES` | `--max-media-bytes` | `67108864` (64 MiB) | Per-file bytes, 1–1073741824 |
 
 `init` sets `APP_MASTER_KEY_FILE=master.key`. A configured key file takes
@@ -535,15 +538,36 @@ deliveries or move recovery checkpoints. Failed repair transactions roll back.
 
 ## Retention and disk use
 
-Registered uploads, events, delivery history, operations, schedules and idempotency
-records have no automatic TTL. Disk consumption is not bounded by the queue limits.
-A single bounded cleaner removes only proven application-owned temporary uploads;
-it does not implement historical retention or selective erasure.
+Events and delivered webhooks each keep a full JSON body, so GoOmni deletes old ones
+by default: delivered webhooks after 3 days, events after 30 days and event types the
+device webhook does not select after 7 days. Change the three `APP_*_RETENTION_DAYS`
+settings to keep them longer, or set them to `0` to keep that history forever.
+Registered uploads, operations, schedules and idempotency records have no TTL, so
+disk use still needs monitoring. A separate cleaner removes only proven
+application-owned temporary uploads.
+
+Retention runs at startup and then hourly, in small transactions with pauses, so
+the first pass over a large backlog can take hours. It logs `Expired history
+removed` with the counts, or `HISTORY_RETENTION_DEFERRED` when a pass fails and
+will be retried. Things to know:
+
+- Deleted deliveries can no longer be replayed, and deleted events disappear from
+  event lists, search and conversation counts. This cannot be undone.
+- Queued, retrying, failed, paused and cancelled deliveries stay, together with
+  their events. The latest event of each conversation also stays.
+- A 32-byte identity remains for every deleted event. If a provider presents an
+  old message again, GoOmni still recognizes it and sends no second webhook.
+- The database file does not shrink. SQLite reuses the freed pages, so growth
+  levels off. `VACUUM` returns space to the disk, but only while GoOmni is stopped
+  and with free space for a second copy of the remaining data.
+- After an upgrade to schema 10, the first pass builds one index once the expired
+  deliveries are gone. Storage is busy while SQLite builds it.
 
 | Data | Retention behavior |
 | --- | --- |
-| Messages, events and checkpoints | Retained with account-scoped history. |
-| Webhook deliveries | Delivered, failed, paused and pending records remain; replay needs the original event. |
+| Messages and events | Deleted after `APP_EVENT_RETENTION_DAYS` or `APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS`. |
+| Checkpoints | Retained with account-scoped history. |
+| Webhook deliveries | Delivered records are deleted after `APP_DELIVERY_RETENTION_DAYS`. Failed, paused, cancelled and pending records always remain. |
 | Sends and schedules | Results, unknown outcomes and idempotency records remain. Removing them can allow an old key to send again. |
 | Media and provider references | Retained; unresolved operations and schedules may still require them. |
 | Sessions | Local logout or device deletion removes the encrypted session. |
@@ -555,10 +579,9 @@ history. A disk-full persistence failure needs operator attention; GoOmni must
 not silently discard pending work or report successful persistence.
 
 Do not run ad hoc DELETE statements or remove files from a live data directory.
-Any planned retention migration must preserve sessions, connection IDs,
-checkpoints, unresolved/failed work, deduplication/idempotency records and referenced
-media. A future cleaner must not delete pending, failed or ambiguous work merely
-because it is old.
+Any change to retention must preserve sessions, connection IDs, checkpoints,
+unresolved/failed work, deduplication/idempotency records and referenced media. It
+must not delete pending, failed or ambiguous work merely because it is old.
 
 For complete decommissioning, stop the service, prevent it from reconnecting,
 and apply your erasure policy to the retired data directory, media, backups and

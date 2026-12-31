@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"testing"
+	"time"
 )
 
 func configFixture() *viper.Viper {
@@ -83,5 +84,39 @@ func TestAdministrativeUIConfiguration(t *testing.T) {
 		v.Set("ui-public-origin", origin)
 		_, err = Load(v)
 		require.Error(t, err, origin)
+	}
+}
+
+func TestHistoryRetentionDefaultsAndValidation(t *testing.T) {
+	s, err := Load(configFixture())
+	require.NoError(t, err)
+	require.Equal(t, 3*24*time.Hour, s.DeliveryRetention)
+	require.Equal(t, 30*24*time.Hour, s.EventRetention)
+	require.Equal(t, 7*24*time.Hour, s.UnsubscribedEventRetention)
+
+	v := configFixture()
+	for name, setting := range map[string][2]string{
+		"delivery-retention-days":           {"APP_DELIVERY_RETENTION_DAYS", "0"},
+		"event-retention-days":              {"APP_EVENT_RETENTION_DAYS", "90"},
+		"unsubscribed-event-retention-days": {"APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS", "14"},
+	} {
+		t.Setenv(setting[0], setting[1])
+		require.NoError(t, v.BindEnv(name, setting[0]))
+	}
+	s, err = Load(v)
+	require.NoError(t, err)
+	require.Zero(t, s.DeliveryRetention, "0 keeps history forever")
+	require.Equal(t, 90*24*time.Hour, s.EventRetention)
+	require.Equal(t, 14*24*time.Hour, s.UnsubscribedEventRetention)
+
+	for _, bad := range []map[string]any{
+		{"delivery-retention-days": -1}, {"delivery-retention-days": 3651}, {"delivery-retention-days": "3d"},
+	} {
+		v := configFixture()
+		for name, value := range bad {
+			v.Set(name, value)
+		}
+		_, err := Load(v)
+		require.Error(t, err, bad)
 	}
 }

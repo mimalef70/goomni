@@ -38,7 +38,7 @@ type Store struct {
 }
 type scanner interface{ Scan(...any) error }
 
-const schemaVersion = 9
+const schemaVersion = 10
 
 // An unsuccessful startup has no caller-owned Store to retry closing. If its
 // bounded cleanup cannot drain, retain the owner until process exit rather than
@@ -353,6 +353,13 @@ func (s *Store) migrate(ctx context.Context) error {
 				}
 			}
 		}
+		if version <= 9 {
+			for _, ddl := range []string{prunedEventSchema, chatSummaryHeadIndex} {
+				if _, e = tx.ExecContext(ctx, ddl); e != nil {
+					return fmt.Errorf("migrate history retention: %w", e)
+				}
+			}
+		}
 		if _, e = tx.ExecContext(ctx, `UPDATE gobale_meta SET version=? WHERE id=1`, schemaVersion); e != nil {
 			return e
 		}
@@ -411,6 +418,9 @@ var schema = []string{
 	operationStageSchema,
 	chatSummarySchema,
 	chatSummaryIndex,
+	prunedEventSchema,
+	chatSummaryHeadIndex,
+	deliveryEventIndex,
 }
 
 func (s *Store) active(ctx context.Context, conn string) error {

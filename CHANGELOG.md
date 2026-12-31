@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.5.0 — 2026-12-31
+
+Old event and webhook history is now deleted automatically, so the database no
+longer grows forever. Stalled Bale, Eitaa and Rubika connections also recover on
+their own.
+
+- **Upgrading deletes old history by default.** Delivered webhooks go after 3 days,
+  events after 30 days, and event types the device webhook does not select after 7.
+  Change this with `APP_DELIVERY_RETENTION_DAYS`, `APP_EVENT_RETENTION_DAYS` and
+  `APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS`; `0` keeps history forever.
+- Unfinished and failed deliveries, their events and the latest event of each
+  conversation are never deleted. A message whose event was deleted is still
+  recognized as a duplicate if the provider sends it again.
+- The database file does not shrink, but SQLite reuses the freed space.
+- Storage moves to schema 10. Version 2.4.8 and earlier cannot open the upgraded
+  database, so take a cold snapshot before upgrading.
+- When recovery makes no progress for five minutes, GoOmni checks the session and
+  reconnects. An inconclusive check keeps the session and retries; only a rejected
+  or changed account requires signing in again.
+- One failing Rubika chat or Eitaa channel no longer holds back the rest of the
+  account. Provider rate limits pause the whole account's recovery.
+- Device status adds `last_successful_sync_at`, `next_retry_at`,
+  `consecutive_failures`, `recovery_action` and `requires_reauth`.
+- The stalled-connection recovery and the history cleanup have synthetic test
+  coverage; neither has a recorded live acceptance run yet.
+
 ## 2.4.8 — 2026-12-12
 
 Bale login can receive a six-digit code again when the provider previously

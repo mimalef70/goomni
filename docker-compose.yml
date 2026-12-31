@@ -5,7 +5,7 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
-    image: ${APP_IMAGE:-docker.io/mimalef70/goomni:v2.4.8}
+    image: ${APP_IMAGE:-docker.io/mimalef70/goomni:v2.5.0}
     build:
       context: .
       dockerfile: docker/golang.Dockerfile
@@ -30,6 +30,9 @@ services:
       APP_MEDIA_WORKERS: ${APP_MEDIA_WORKERS:-4}
       APP_QUEUE_LIMIT: ${APP_QUEUE_LIMIT:-1000}
       APP_CONNECTION_QUEUE_LIMIT: ${APP_CONNECTION_QUEUE_LIMIT:-100}
+      APP_DELIVERY_RETENTION_DAYS: ${APP_DELIVERY_RETENTION_DAYS:-3}
+      APP_EVENT_RETENTION_DAYS: ${APP_EVENT_RETENTION_DAYS:-30}
+      APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS: ${APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS:-7}
       BALE_GRPC_ENDPOINT: ${BALE_GRPC_ENDPOINT:-https://next-ws.bale.ai}
       BALE_WS_ENDPOINT: ${BALE_WS_ENDPOINT:-wss://next-ws.bale.ai/ws/}
       BALE_APP_ID: ${BALE_APP_ID:-0}
