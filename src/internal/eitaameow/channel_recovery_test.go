@@ -117,6 +117,9 @@ func TestRecoveryLifetimeSurvivesConnectDeadlineAndDisconnectJoins(t *testing.T)
 	if calls.Load() < 2 {
 		t.Fatal("connect request cancellation stopped accepted recovery lifetime")
 	}
+	if c.Status().LastSuccessfulSyncAt.IsZero() {
+		t.Fatal("successful empty difference did not report progress")
+	}
 	if err := c.Disconnect(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +129,94 @@ func TestRecoveryLifetimeSurvivesConnectDeadlineAndDisconnectJoins(t *testing.T)
 		t.Fatal("Disconnect failed to join recovery")
 	}
 }
+func TestPollQueuesRecoverIndependently(t *testing.T) {
+	for _, failing := range []string{"updates.getDifference", "updates.getChannelDifference"} {
+		t.Run(failing, func(t *testing.T) {
+			var commits, retries atomic.Int32
+			c, _ := nativeFixture(t, func(method string, params object) (object, int) {
+				if method == failing {
+					return nil, 503
+				}
+				if method == "updates.getDifference" {
+					return object{"_": "updates.differenceEmpty", "date": params.num("date") + 1, "seq": 0}, 200
+				}
+				return object{"_": "updates.channelDifferenceEmpty", "pts": 7, "final": true}, 200
+			})
+			c.cfg.OnRecovery = func(stage, action, code string, failures int, delay time.Duration) {
+				if stage != failing || action != "retry" || code != "RECOVERY_FAILED" || failures == 0 || delay <= 0 {
+					t.Errorf("bad recovery report %s %s %s", stage, action, code)
+				}
+				retries.Add(1)
+			}
+			c.cfg.PollInterval = 5 * time.Millisecond
+			c.cfg.LoadCheckpoint = func(_ context.Context, scope string) (string, error) {
+				if scope == accountScope {
+					return checkpointJSON(checkpoint{Version: 2, Account: "42", Date: 100}), nil
+				}
+				return channelCheckpointJSON(channelCheckpoint{Version: 2, Account: "42", Channel: "91", PTS: 7}), nil
+			}
+			c.session.Token, c.session.UserID = "synthetic", "42"
+			c.session.Peers = map[string]object{"group:channel_91": {"_": "inputPeerChannel", "channel_id": int64(91), "access_hash": int64(2)}}
+			raw, _ := json.Marshal(c.session)
+			err := c.ConnectBatch(t.Context(), &domains.Session{Provider: domains.ProviderEitaa, Version: 1, UserID: "42", Data: raw}, func(_ context.Context, b domains.EventBatch) error {
+				if len(b.Checkpoints) != 1 || (b.Checkpoints[0].Scope == accountScope) == (failing == "updates.getDifference") {
+					t.Error("advanced a failed queue")
+				}
+				commits.Add(1)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Disconnect(context.Background())
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				state := c.Status()
+				if retries.Load() >= 2 && commits.Load() >= 2 && state.ConsecutiveFailures >= 2 &&
+					state.RecoveryAction == "retry_scheduled" && !state.NextRetryAt.IsZero() &&
+					state.LastSuccessfulSyncAt.IsZero() == (failing == "updates.getDifference") {
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+			t.Fatalf("commits=%d retries=%d state=%+v", commits.Load(), retries.Load(), c.Status())
+		})
+	}
+}
+
+func TestProviderCooldownDefersBothPollsAndProbe(t *testing.T) {
+	c := &Client{}
+	var account, channels pollRetry
+	now := time.Now()
+	checkAt := now.Add(time.Second)
+	if c.recordPoll("account", &domains.Error{Code: "RATE_LIMITED", RetryAfterSeconds: 30}, &account, &channels, &checkAt) ||
+		account.after.Before(now.Add(30*time.Second)) || channels.after != account.after || checkAt.Before(account.after) {
+		t.Fatal("provider-wide cooldown was not honored")
+	}
+}
+
+func TestStalledSessionUsesBoundSelf(t *testing.T) {
+	for _, id := range []int{42, 43, 0} {
+		c, _ := nativeFixture(t, func(method string, p object) (object, int) {
+			if method != "users.getFullUser" || asObject(p["id"]).str("_") != "inputUserSelf" {
+				t.Error("unexpected health probe")
+			}
+			if id == 0 {
+				return nil, 503
+			}
+			return object{"_": "userFull", "user": object{"_": "user", "id": id}, "settings": object{"_": "peerSettings"}, "notify_settings": object{"_": "peerNotifySettings"}, "common_chats_count": 0}, 200
+		})
+		c.session.Token, c.session.UserID = "synthetic", "42"
+		c.setStatus("authenticated", "connected", "degraded", "RECOVERY_FAILED")
+		stop := c.checkStalledSession(t.Context(), "42")
+		status := c.Status()
+		if stop != (id != 0) || (status.Auth == "auth_required") != (id == 43) ||
+			(status.Transport == "disconnected") != stop || (id == 0 && status.RecoveryAction != "retry_probe") {
+			t.Fatalf("unexpected probe decision %d %+v", id, status)
+		}
+	}
+}
+
 func TestSessionRenewalCommitsBeforeActivationAndNeverRepeatsWrite(t *testing.T) {
 	for _, write := range []bool{false, true} {
 		t.Run(map[bool]string{false: "read", true: "write"}[write], func(t *testing.T) {

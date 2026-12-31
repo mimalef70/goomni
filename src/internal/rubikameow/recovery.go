@@ -207,6 +207,9 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 	c.cancel = func() { cancel(nil) }
 	c.done = done
 	c.lastSync = time.Now()
+	c.status.NextRetryAt = time.Time{}
+	c.status.ConsecutiveFailures = 0
+	c.status.RecoveryAction = "syncing"
 	c.mu.Unlock()
 	c.setStatus("authenticated", "connected", "degraded", "")
 	c.report(Diagnostic{Stage: "socket", Action: "connected", Pending: len(cp.Pending)}, nil)
@@ -996,8 +999,16 @@ func (c *Client) setRecoveryStatus(cp checkpoint) {
 	}
 	c.status.Transport = "connected"
 	c.status.LastError = ""
+	c.status.NextRetryAt = time.Time{}
+	c.status.ConsecutiveFailures = 0
+	c.status.RecoveryAction = ""
 	for _, peer := range cp.Pending {
 		if peer.RetryAt > 0 {
+			retry := time.Unix(peer.RetryAt, 0).UTC()
+			if c.status.NextRetryAt.IsZero() || retry.Before(c.status.NextRetryAt) {
+				c.status.NextRetryAt = retry
+			}
+			c.status.RecoveryAction = "retry_scheduled"
 			c.status.LastError = "RECOVERY_FAILED"
 			if c.status.RecoveryIssue == "" {
 				c.status.RecoveryIssue = "message_peer_unavailable"
@@ -1005,7 +1016,6 @@ func (c *Client) setRecoveryStatus(cp checkpoint) {
 			if !cp.Gap {
 				c.status.Recovery = "degraded"
 			}
-			break
 		}
 	}
 }

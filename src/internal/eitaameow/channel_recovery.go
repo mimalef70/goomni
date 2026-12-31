@@ -50,8 +50,13 @@ func (c *Client) pollChannels(ctx context.Context, sink domains.BatchSink) error
 	ids = append(append([]string(nil), ids[start:]...), ids[:start]...)
 	var first error
 	for _, id := range ids[:min(4, len(ids))] {
-		if err := c.pollChannelPage(ctx, id, refs[id], sink); err != nil && first == nil {
-			first = err
+		if err := c.pollChannelPage(ctx, id, refs[id], sink); err != nil {
+			if sharedPollFailure(err) || ctx.Err() != nil {
+				return err
+			}
+			if first == nil {
+				first = err
+			}
 		}
 		c.mu.Lock()
 		c.channelCursor = id

@@ -93101,6 +93101,31 @@ components:
     ConnectionStatus:
       type: object
       properties:
+        last_successful_sync_at:
+          type: string
+          format: date-time
+          description: Last accepted account poll or verified stream recovery on this client. Omitted until observed.
+            A quiet push stream may have an older timestamp.
+        next_retry_at:
+          type: string
+          format: date-time
+          description: Scheduled retry time when known.
+        consecutive_failures:
+          type: integer
+          format: int64
+          minimum: 0
+        recovery_action:
+          type: string
+          enum:
+          - checking_session
+          - retry_probe
+          - retry_scheduled
+          - reconnecting
+          - syncing
+          - login_required
+        requires_reauth:
+          type: boolean
+          description: The bound device requires user sign-in. Initial pairing does not require reauthentication.
         auth:
           type: string
           enum:

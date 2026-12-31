@@ -30,6 +30,7 @@ func (s *AccountService) DevicesOverview(ctx context.Context) (domains.DevicesOv
 		if e != nil {
 			status = e.adminStatus(now)
 		}
+		boundAccount(&status, d.AccountID != "" && s.providerEnabled(d.Provider))
 		result.Devices = append(result.Devices, domains.DeviceOverview{Device: d, Status: status, Deliveries: counts[d.ConnectionID]})
 	}
 	return result, nil
@@ -78,6 +79,7 @@ func (s *AccountService) Status(ctx context.Context, id string) (domains.DeviceS
 	if err != nil {
 		return domains.DeviceStatus{}, err
 	}
+	boundAccount(&result.ConnectionStatus, d.AccountID != "" && s.providerEnabled(d.Provider))
 	result.DeviceID, result.InstanceID, result.AccountID = d.ID, d.InstanceToken(), d.AccountID
 	return result, nil
 }
@@ -136,7 +138,7 @@ func (s *AccountService) DeleteDevice(ctx context.Context, id string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.desired = false
+	e.setDesired(false)
 	e.closed = true
 	e.setPersistenceActive(false)
 	e.clearAuthMetadata()
@@ -187,7 +189,7 @@ func (s *AccountService) StartAuth(ctx context.Context, id, phone string) (domai
 	// replacement cannot resurrect a challenge whose provider cookies were reset.
 	e.challenge = nil
 	e.authMetaMu.Unlock()
-	e.desired = false
+	e.setDesired(false)
 	challenge, err := e.client.StartAuth(ctx, phone)
 	if err != nil {
 		return domains.Challenge{}, safeError(err)
@@ -274,19 +276,15 @@ func (s *AccountService) submitAuth(ctx context.Context, id, challenge, value st
 	}
 	if err = s.accountStore.SaveSession(ctx, d.ConnectionID, session); err != nil {
 		_ = e.client.Disconnect(ctx)
-		e.desired = false
+		e.setDesired(false)
 		e.setClient(s.factory(d))
 		return cleanStatus(e.client.Status()), err
 	}
-	e.desired = true
-	e.failures = 0
-	e.nextConnect = time.Time{}
+	e.setDesired(true)
+	e.recordConnectResult(nil)
 	e.setPersistenceActive(true)
 	err = s.connect(ctx, d, e.client, session)
-	if err != nil {
-		e.failures++
-		e.nextConnect = time.Now().Add(reconnectDelay(e.failures))
-	}
+	e.recordConnectResult(err)
 	return cleanStatus(e.client.Status()), safeError(err)
 }
 
@@ -304,6 +302,8 @@ func (s *AccountService) Reconnect(ctx context.Context, id string) error {
 	if e.closed {
 		return domains.E("DEVICE_NOT_FOUND", "device no longer exists", 404)
 	}
+	e.setReconnecting(true)
+	defer e.setReconnecting(false)
 	session, err := s.stopForReconnect(ctx, d.ConnectionID, e)
 	if err != nil {
 		return err
@@ -311,16 +311,10 @@ func (s *AccountService) Reconnect(ctx context.Context, id string) error {
 	if session == nil {
 		return domains.E("AUTH_REQUIRED", "connect the account first", 409)
 	}
-	e.desired = true
+	e.setDesired(true)
 	e.setPersistenceActive(true)
 	err = s.connect(ctx, d, e.client, session)
-	if err != nil {
-		e.failures++
-		e.nextConnect = time.Now().Add(reconnectDelay(e.failures))
-	} else {
-		e.failures = 0
-		e.nextConnect = time.Time{}
-	}
+	e.recordConnectResult(err)
 	return safeError(err)
 }
 
@@ -341,7 +335,7 @@ func (s *AccountService) Logout(ctx context.Context, id string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.desired = false
+	e.setDesired(false)
 	e.setPersistenceActive(false)
 	e.clearAuthMetadata()
 	remoteErr := e.client.Logout(ctx)

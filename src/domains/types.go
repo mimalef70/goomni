@@ -90,12 +90,17 @@ type Session struct {
 	Data       json.RawMessage `json:"data,omitempty"`
 }
 type ConnectionStatus struct {
-	Auth                       string `json:"auth"`
-	Transport                  string `json:"transport"`
-	Recovery                   string `json:"recovery"`
-	LastError                  string `json:"last_error,omitempty"`
-	RecoveryIssue              string `json:"recovery_issue,omitempty"`
-	UnsupportedUpdatesObserved bool   `json:"unsupported_updates_observed,omitempty"`
+	LastSuccessfulSyncAt       time.Time `json:"last_successful_sync_at,omitzero"`
+	NextRetryAt                time.Time `json:"next_retry_at,omitzero"`
+	ConsecutiveFailures        int       `json:"consecutive_failures"`
+	RecoveryAction             string    `json:"recovery_action,omitempty"`
+	RequiresReauth             bool      `json:"requires_reauth"`
+	Auth                       string    `json:"auth"`
+	Transport                  string    `json:"transport"`
+	Recovery                   string    `json:"recovery"`
+	LastError                  string    `json:"last_error,omitempty"`
+	RecoveryIssue              string    `json:"recovery_issue,omitempty"`
+	UnsupportedUpdatesObserved bool      `json:"unsupported_updates_observed,omitempty"`
 }
 type SendRequest struct {
 	Operation      string          `json:"operation,omitempty"`

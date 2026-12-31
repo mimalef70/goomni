@@ -10,10 +10,70 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func syntheticUpdate(t *testing.T, rid int64) []byte {
 	return marshal(t, &wire.UpdateContainer{Message: &wire.UpdateMessage{Peer: &wire.Peer{Type: 1, Id: 42}, SenderId: 42, Date: 1720000000000 + rid, Rid: rid, Message: &wire.Message{Text: &wire.TextMessage{Text: "synthetic"}}}})
+}
+
+func TestWatchdogOnlyReconnectsStalledVerifiedRecovery(t *testing.T) {
+	for _, mode := range []string{"valid", "revoked", "inconclusive", "resumed"} {
+		t.Run(mode, func(t *testing.T) {
+			var fake *fakeWS
+			var calls atomic.Int32
+			var c *Client
+			var conn *connection
+			fake = newFakeWS(t, func(ws *websocket.Conn, m *wire.ClientMessage) {
+				if m.Request == nil {
+					return
+				}
+				calls.Add(1)
+				if m.Request.Method != "GetRoutesStates" {
+					t.Errorf("unexpected probe %s", m.Request.Method)
+				}
+				reply := &wire.Response{Index: m.Request.Index}
+				switch mode {
+				case "revoked":
+					reply.Error = &wire.Status{Code: 16}
+				case "inconclusive":
+					reply.Error = &wire.Status{Code: 8}
+				default:
+					if mode == "resumed" {
+						c.setRecovery(conn, "current", "")
+					}
+					reply.Payload = marshal(t, &wire.RoutesResponse{States: []*wire.RouteState{{Group: &wire.PeerRef{}, Sequence: 5}}})
+				}
+				fake.send(ws, &wire.ServerMessage{Response: reply})
+			})
+			c = fake.client()
+			connectTest(t, c, func(context.Context, domains.Event) error { return nil })
+			c.mu.Lock()
+			conn = c.conn
+			c.mu.Unlock()
+			c.setRecovery(conn, "current", "")
+			c.checkRecovery(conn)
+			c.setRecovery(conn, "recovering", "")
+			c.checkRecovery(conn)
+			if calls.Load() != 0 {
+				t.Fatal("idle push stream or fresh recovery probed")
+			}
+			c.mu.Lock()
+			conn.recoveryProgress = time.Now().Add(-recoveryTimeout)
+			c.mu.Unlock()
+			retry := c.checkRecovery(conn)
+			if mode == "revoked" {
+				eventually(t, func() bool { return c.Status().Auth == "auth_required" })
+			}
+			status := c.Status()
+			if calls.Load() != 1 ||
+				(mode == "valid" && (status.Transport != "disconnected" || status.Auth != "authenticated")) ||
+				(mode == "inconclusive" && (status.Transport != "connected" || status.RecoveryAction != "retry_probe" || retry != time.Minute)) ||
+				(mode == "resumed" && (status.Transport != "connected" || status.Recovery != "current" || status.RecoveryAction != "")) {
+				t.Fatalf("unexpected probe result %+v", status)
+			}
+		})
+	}
 }
 
 func TestRecoveryBaselineAndRestartCatchup(t *testing.T) {
@@ -167,6 +227,9 @@ func TestRecoveryStreamJumpReconcilesBeforeCurrent(t *testing.T) {
 		return nil
 	})
 	eventually(t, func() bool { return c.Status().Recovery == "current" })
+	if c.Status().LastSuccessfulSyncAt.IsZero() {
+		t.Fatal("verified stream recovery did not report sync time")
+	}
 	fake.connections.Range(func(k, v any) bool {
 		fake.send(k.(*websocket.Conn), &wire.ServerMessage{Update: &wire.UpdateEnvelope{Payload: marshal(t, &wire.StreamUpdate{Sequence: 8, Update: syntheticUpdate(t, 8)})}})
 		return true

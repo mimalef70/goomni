@@ -82,6 +82,7 @@ type connection struct {
 	checkpointRaw       string
 	checkpoint          recoveryCheckpoint
 	recoveryFailed      bool
+	recoveryProgress    time.Time // guarded by Client.mu with the public recovery status
 	bufferedUpdateBytes int64
 	ws                  *websocket.Conn
 	ctx                 context.Context
@@ -406,7 +407,13 @@ func (c *Client) dial(ctx context.Context) error {
 	}
 	c.status.Transport = "connected"
 	c.status.Recovery = "degraded"
+	c.status.RecoveryAction = ""
+	c.status.NextRetryAt = time.Time{}
 	conn.workers.Add(2)
+	if c.opts.LoadCheckpoint != nil {
+		conn.workers.Add(1)
+		go func() { defer conn.workers.Done(); c.watchRecovery(conn) }()
+	}
 	c.mu.Unlock()
 	go func() { defer conn.workers.Done(); c.consumeUpdates(conn) }()
 	go func() { defer conn.workers.Done(); c.heartbeat(conn) }()

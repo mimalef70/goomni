@@ -14,6 +14,7 @@ import (
 )
 
 const accountScope = "eitaa.account"
+const syncTimeout = 5 * time.Minute
 
 type checkpoint struct {
 	StartedAt   int64  `json:"started_at,omitempty"`
@@ -68,7 +69,14 @@ func validGapReason(gap bool, reason string, channel bool) bool {
 func (c *Client) setRecoveryStatus(cp checkpoint) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.setRecoveryStatusLocked(cp)
+}
+
+func (c *Client) setRecoveryStatusLocked(cp checkpoint) {
 	c.status.Recovery, c.status.RecoveryIssue = "current", cp.GapReason
+	c.status.NextRetryAt = time.Time{}
+	c.status.ConsecutiveFailures = 0
+	c.status.RecoveryAction = ""
 	if cp.Gap || c.channelGapReason != "" || cp.Unsupported || c.status.UnsupportedUpdatesObserved {
 		c.status.Recovery = "degraded"
 	}
@@ -168,6 +176,7 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 	c.mu.Lock()
 	c.cancel = cancel
 	c.done = done
+	c.status.RecoveryAction = "syncing"
 	c.mu.Unlock()
 	c.setStatus("authenticated", "connected", "degraded", "")
 	started = true
@@ -176,46 +185,169 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 		// Spread the first poll so a restart does not start every account at once.
 		timer := time.NewTimer(startupDelay(c.cfg.PollInterval))
 		defer timer.Stop()
-		failures := 0
+		var account, channels pollRetry
+		checkAt := time.Now().Add(syncTimeout)
 		for {
 			select {
 			case <-runCtx.Done():
 				return
 			case <-timer.C:
 			}
-			next, e := c.pollPage(runCtx, raw, cp, sink)
-			if e == nil {
-				raw, cp = checkpointJSON(next), next
-				c.setRecoveryStatus(cp)
-				e = c.pollChannels(runCtx, sink)
-				c.setRecoveryStatus(cp)
-			}
-			if e != nil {
-				if runCtx.Err() != nil {
+			if !time.Now().Before(checkAt) {
+				if c.checkStalledSession(runCtx, ps.UserID) {
 					return
 				}
-				failures++
-				code := recoveryErrorCode(e)
-				if code == "AUTH_REQUIRED" {
-					c.setStatus("auth_required", "disconnected", "degraded", code)
+				checkAt = time.Now().Add(time.Minute)
+			}
+			// Independent durable cursors share one writer. Neither a failing
+			// account page nor a failing channel may block the other queue.
+			if !time.Now().Before(account.after) {
+				pageCtx, stop := context.WithDeadline(runCtx, checkAt)
+				next, e := c.pollPage(pageCtx, raw, cp, sink)
+				stop()
+				if runCtx.Err() != nil || c.recordPoll("updates.getDifference", e, &account, &channels, &checkAt) {
 					return
 				}
-				c.setStatus("", "connected", "degraded", code)
-				delay := c.cfg.PollInterval * time.Duration(1<<min(failures, 5))
-				timer.Reset(pollDelay(delay))
-				continue
+				if e == nil {
+					now := time.Now()
+					checkAt = now.Add(syncTimeout)
+					raw, cp = checkpointJSON(next), next
+					c.mu.Lock()
+					c.status.LastSuccessfulSyncAt = now.UTC()
+					c.status.RecoveryAction = ""
+					c.mu.Unlock()
+				}
 			}
-			failures = 0
-			delay := c.cfg.PollInterval
-			c.mu.RLock()
-			if cp.More || c.channelMore {
-				delay = min(delay, 500*time.Millisecond)
+			if !time.Now().Before(channels.after) && time.Now().Before(checkAt) {
+				pageCtx, stop := context.WithDeadline(runCtx, checkAt)
+				e := c.pollChannels(pageCtx, sink)
+				stop()
+				if runCtx.Err() != nil || c.recordPoll("updates.getChannelDifference", e, &channels, &account, &checkAt) {
+					return
+				}
 			}
-			c.mu.RUnlock()
-			timer.Reset(pollDelay(delay))
+			timer.Reset(c.pollSchedule(cp, account, channels, checkAt))
 		}
 	}()
 	return nil
+}
+
+type pollRetry struct {
+	after    time.Time
+	failures int
+	code     string
+}
+
+func sharedPollFailure(err error) bool {
+	var de *domains.Error
+	return errors.As(err, &de) && (de.Code == "RATE_LIMITED" || de.Code == "AUTH_REQUIRED" || de.Code == "SESSION_REFRESH_PENDING")
+}
+
+func (c *Client) reportRecovery(stage, action, code string, failures int, retry time.Duration) {
+	if c.cfg.OnRecovery != nil {
+		c.cfg.OnRecovery(stage, action, code, failures, retry)
+	}
+}
+
+func (c *Client) recordPoll(stage string, err error, queue, other *pollRetry, checkAt *time.Time) bool {
+	if err == nil {
+		if queue.failures > 0 {
+			c.reportRecovery(stage, "resumed", "", queue.failures, 0)
+		}
+		*queue = pollRetry{}
+		return false
+	}
+	queue.failures++
+	queue.code = recoveryErrorCode(err)
+	if queue.code == "AUTH_REQUIRED" {
+		c.reportRecovery(stage, "login_required", queue.code, queue.failures, 0)
+		c.setStatus("auth_required", "disconnected", "degraded", queue.code)
+		return true
+	}
+	delay := pollDelay(c.cfg.PollInterval * time.Duration(1<<min(queue.failures, 5)))
+	var de *domains.Error
+	if errors.As(err, &de) && de.Code == "RATE_LIMITED" {
+		delay = max(delay, time.Duration(de.RetryAfterSeconds)*time.Second)
+	}
+	queue.after = time.Now().Add(delay)
+	if sharedPollFailure(err) {
+		if other.after.Before(queue.after) {
+			other.after = queue.after
+		}
+		// Respect a provider-wide cooldown even when a probe would be due.
+		if de.Code == "RATE_LIMITED" && checkAt.Before(queue.after) {
+			*checkAt = queue.after
+		}
+	}
+	c.reportRecovery(stage, "retry", queue.code, queue.failures, delay)
+	return false
+}
+
+func (c *Client) pollSchedule(cp checkpoint, account, channels pollRetry, checkAt time.Time) time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	probing := c.status.RecoveryAction == "retry_probe"
+	c.setRecoveryStatusLocked(cp)
+	delay := c.cfg.PollInterval
+	if cp.More || c.channelMore {
+		delay = min(delay, 500*time.Millisecond)
+	}
+	delay = pollDelay(delay)
+	for _, q := range []pollRetry{account, channels} {
+		if q.failures == 0 {
+			continue
+		}
+		if c.status.Recovery != "gap_detected" {
+			c.status.Recovery = "degraded"
+		}
+		c.status.ConsecutiveFailures = max(c.status.ConsecutiveFailures, q.failures)
+		if c.status.NextRetryAt.IsZero() || q.after.Before(c.status.NextRetryAt) {
+			c.status.NextRetryAt, c.status.LastError = q.after.UTC(), q.code
+		}
+		c.status.RecoveryAction = "retry_scheduled"
+		delay = min(delay, time.Until(q.after))
+	}
+	if probing {
+		c.status.RecoveryAction = "retry_probe"
+	}
+	if !account.after.IsZero() && !channels.after.IsZero() {
+		delay = min(time.Until(account.after), time.Until(channels.after))
+	}
+	return min(delay, time.Until(checkAt))
+}
+
+// Only a confirmed self lookup may hand a stalled poller to the reconnect
+// worker. A transient lookup failure keeps the session and normal retries.
+func (c *Client) checkStalledSession(ctx context.Context, account string) bool {
+	c.mu.Lock()
+	c.status.RecoveryAction = "checking_session"
+	c.status.NextRetryAt = time.Time{}
+	c.mu.Unlock()
+	c.reportRecovery("users.getFullUser", "check_session", "", 0, 0)
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	profile, err := c.invoke(probe, "users.getFullUser", object{"id": object{"_": "inputUserSelf"}}, false, false)
+	if ctx.Err() != nil {
+		return true
+	}
+	self := asObject(profile["user"])
+	id := strconv.FormatInt(self.num("id"), 10)
+	valid := err == nil && profile.str("_") == "userFull" && self.str("_") == "user" && ValidateUserID(id)
+	if valid && id == account {
+		c.reportRecovery("users.getFullUser", "reconnect", "", 0, 0)
+		c.setStatus("authenticated", "disconnected", "degraded", "RECOVERY_FAILED")
+		return true
+	}
+	if valid || recoveryErrorCode(err) == "AUTH_REQUIRED" {
+		c.reportRecovery("users.getFullUser", "login_required", "AUTH_REQUIRED", 0, 0)
+		c.setStatus("auth_required", "disconnected", "degraded", "AUTH_REQUIRED")
+		return true
+	}
+	c.mu.Lock()
+	c.status.RecoveryAction = "retry_probe"
+	c.mu.Unlock()
+	c.reportRecovery("users.getFullUser", "retry_probe", recoveryErrorCode(err), 0, time.Minute)
+	return false
 }
 
 // startupDelay is uniform in [0, 5*interval), at most 10 seconds.

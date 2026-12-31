@@ -37,6 +37,30 @@ func reconnectTestRegistry(t *testing.T, factory domains.ClientFactory) *domains
 	return r
 }
 
+func TestRecoverySnapshotDuringReconnectAndInitialPairing(t *testing.T) {
+	e := &clientEntry{client: &fakeClient{status: domains.ConnectionStatus{Auth: "unauthenticated", Transport: "disconnected"}}}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	snapshot := func(bound bool) domains.ConnectionStatus {
+		status := e.adminStatus(time.Now())
+		boundAccount(&status, bound)
+		return status
+	}
+	require.False(t, snapshot(false).RequiresReauth)
+	require.True(t, snapshot(true).RequiresReauth)
+	e.setDesired(true)
+	e.setReconnecting(true)
+	require.Equal(t, "reconnecting", snapshot(true).RecoveryAction)
+	require.False(t, snapshot(true).RequiresReauth)
+	e.recordConnectResult(context.DeadlineExceeded)
+	e.setReconnecting(false)
+	status := snapshot(true)
+	require.Equal(t, "retry_scheduled", status.RecoveryAction)
+	require.Equal(t, 1, status.ConsecutiveFailures)
+	require.False(t, status.NextRetryAt.IsZero())
+	require.False(t, status.RequiresReauth)
+}
+
 func TestRubikaRecoveryReconnectsOnlyValidatedSession(t *testing.T) {
 	for _, auth := range []string{"authenticated", "auth_required"} {
 		t.Run(auth, func(t *testing.T) {

@@ -23,6 +23,8 @@ func (c *Client) untilStalled() time.Duration {
 	remaining := syncTimeout - time.Since(c.lastSync)
 	if remaining <= 0 {
 		c.setStatusLocked("", "connected", "degraded", "RECOVERY_FAILED")
+		c.status.RecoveryAction = "checking_session"
+		c.status.NextRetryAt = time.Time{}
 	}
 	return remaining
 }
@@ -76,6 +78,12 @@ func (c *Client) watchRecovery(ctx context.Context, stop context.CancelCauseFunc
 			return
 		default:
 			d.Action, d.RetryAfter = "retry_probe", time.Minute
+			c.mu.Lock()
+			if time.Since(c.lastSync) >= syncTimeout {
+				c.status.RecoveryAction = "retry_probe"
+				c.status.NextRetryAt = time.Now().UTC().Add(d.RetryAfter)
+			}
+			c.mu.Unlock()
 			c.report(d, err)
 			timer.Reset(d.RetryAfter)
 		}
@@ -163,6 +171,7 @@ func (r *recoveryLoop) poll(ctx context.Context, c *Client, sink domains.BatchSi
 			}
 		}
 		c.setStatus("", "connected", "degraded", "RECOVERY_FAILED")
+		c.recordPollFailures(r)
 		c.report(d, err)
 		return nil
 	}
@@ -172,6 +181,8 @@ func (r *recoveryLoop) poll(ctx context.Context, c *Client, sink domains.BatchSi
 	if page.PollChats {
 		c.mu.Lock()
 		c.lastSync = time.Now()
+		c.status.LastSuccessfulSyncAt = c.lastSync.UTC()
+		c.status.RecoveryAction = ""
 		c.mu.Unlock()
 		if !next.Listing && !next.RefreshPeers {
 			r.chats.after = time.Now().Add(pollJitter(10 * time.Second))
@@ -180,10 +191,27 @@ func (r *recoveryLoop) poll(ctx context.Context, c *Client, sink domains.BatchSi
 	// A successful peer batch must not mask a discovery outage.
 	if r.chats.failures == 0 && r.peers.failures == 0 {
 		c.setRecoveryStatus(next)
+	} else {
+		c.recordPollFailures(r)
 	}
 	if failures > 0 {
 		d.Action, d.Failures, d.Pending = "resumed", failures, len(next.Pending)
 		c.report(d, nil)
 	}
 	return nil
+}
+
+func (c *Client) recordPollFailures(r *recoveryLoop) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.status.ConsecutiveFailures = max(r.chats.failures, r.peers.failures)
+	if c.status.RecoveryAction == "checking_session" || c.status.RecoveryAction == "retry_probe" {
+		return
+	}
+	c.status.RecoveryAction = "retry_scheduled"
+	next := r.chats.after
+	if r.chats.failures == 0 || (r.peers.failures > 0 && r.peers.after.Before(next)) {
+		next = r.peers.after
+	}
+	c.status.NextRetryAt = next.UTC()
 }

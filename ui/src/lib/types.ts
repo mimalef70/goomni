@@ -54,6 +54,11 @@ export type WebhookFilter = {
   directions?: EventDirection[]
 }
 export type ConnectionStatus = {
+  last_successful_sync_at?: string
+  next_retry_at?: string
+  consecutive_failures?: number
+  recovery_action?: 'checking_session' | 'retry_probe' | 'retry_scheduled' | 'reconnecting' | 'syncing' | 'login_required'
+  requires_reauth?: boolean
   auth: string
   transport: string
   recovery: string

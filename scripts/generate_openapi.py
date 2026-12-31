@@ -126,6 +126,11 @@ schemas['WebhookPatch']['properties']['webhook_filter']={**ref('WebhookFilter'),
 schemas['WebhookConfig']=obj({'webhook_url':text,'webhook_events':array(text),'webhook_filter':ref('WebhookFilter'),'revision':{'type':'integer','format':'int64','minimum':1}},['webhook_url','webhook_events','webhook_filter','revision'],'The secret is never returned. An empty URL selects global fallback routing.')
 schemas['Device']=obj({'id':alias,'provider':provider_id,'instance_id':{'type':'string','description':'Opaque immutable connection instance. Send X-Device-Instance to reject a deleted/recreated alias.'},'account_id':opaque_id,'created_at':date_time,'webhook':ref('WebhookConfig')},['id','provider','instance_id','created_at','webhook'])
 schemas['ConnectionStatus']=obj({
+ 'last_successful_sync_at':{**date_time,'description':'Last accepted account poll or verified stream recovery on this client. Omitted until observed. A quiet push stream may have an older timestamp.'},
+ 'next_retry_at':{**date_time,'description':'Scheduled retry time when known.'},
+ 'consecutive_failures':count,
+ 'recovery_action':{'type':'string','enum':['checking_session','retry_probe','retry_scheduled','reconnecting','syncing','login_required']},
+ 'requires_reauth':{'type':'boolean','description':'The bound device requires user sign-in. Initial pairing does not require reauthentication.'},
  'auth':{'type':'string','enum':['unauthenticated','awaiting_code','awaiting_password','authenticated','auth_required']},
  'transport':{'type':'string','enum':['disconnected','connecting','handshaking','connected']},
  'recovery':{'type':'string','enum':['not_started','degraded','recovering','current','gap_detected']},

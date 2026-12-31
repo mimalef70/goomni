@@ -51,6 +51,7 @@ type clientEntry struct {
 	challenge         *domains.PublicChallenge
 	resendAvailableAt time.Time // provider cooldown survives local challenge expiry
 	desired           bool
+	reconnecting      bool
 	closed            bool
 	failures          int
 	nextConnect       time.Time
@@ -174,7 +175,7 @@ func (s *serviceRuntime) Start(ctx context.Context) error {
 		entry.mu.Lock()
 		session, loadErr := s.accountStore.LoadSession(ctx, device.ConnectionID)
 		if loadErr == nil {
-			entry.desired = session != nil
+			entry.setDesired(session != nil)
 			entry.setPersistenceActive(session != nil)
 		}
 		entry.mu.Unlock()
@@ -223,7 +224,7 @@ func (s *serviceRuntime) Close(ctx context.Context) error {
 					defer e.mu.Unlock()
 					e.closed = true
 					e.clearAuthMetadata()
-					e.desired = false
+					e.setDesired(false)
 					e.setPersistenceActive(false)
 					callCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					defer cancel()

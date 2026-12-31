@@ -234,14 +234,16 @@ func (s *serviceRuntime) reconnectPass(cursor *reconnectCursor) {
 				}
 				status := e.client.Status()
 				if status.Auth == "auth_required" {
-					e.desired = false
+					e.setDesired(false)
 					e.setPersistenceActive(false)
 					s.workerError(s.accountStore.ClearSession(s.ctx, conn))
 					e.mu.Unlock()
 					continue
 				}
 				if status.Transport == "connected" {
-					e.failures = 0
+					if e.failures != 0 {
+						e.recordConnectResult(nil)
+					}
 					e.mu.Unlock()
 					continue
 				}
@@ -279,9 +281,11 @@ func (s *serviceRuntime) connectEntry(conn string, e *clientEntry, release func(
 	defer e.mu.Unlock()
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
+	e.setReconnecting(true)
+	defer e.setReconnecting(false)
 	session, err := s.stopForReconnect(ctx, conn, e)
 	if err == nil && session == nil {
-		e.desired = false
+		e.setDesired(false)
 		return
 	}
 	if err == nil {
@@ -294,13 +298,7 @@ func (s *serviceRuntime) connectEntry(conn string, e *clientEntry, release func(
 		}
 		s.observeReconnect(started, err != nil && s.ctx.Err() == nil)
 	}
-	if err != nil {
-		e.failures++
-		e.nextConnect = time.Now().Add(reconnectDelay(e.failures))
-	} else {
-		e.failures = 0
-		e.nextConnect = time.Time{}
-	}
+	e.recordConnectResult(err)
 }
 
 func (s *serviceRuntime) webhookLoop() {

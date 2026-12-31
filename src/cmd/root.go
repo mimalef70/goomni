@@ -194,8 +194,8 @@ func run(parent context.Context, cfg config.Settings) error {
 			SaveMediaReference: func(ctx context.Context, peer domains.Peer, messageID string, m domains.ProviderMedia) (bool, error) {
 				return st.SaveProviderMedia(ctx, d.ConnectionID, peer, messageID, m)
 			},
-			OnDiagnostic: func(d balemeow.Diagnostic) {
-				logrus.WithFields(logrus.Fields{"code": d.Code, "scheme": d.Scheme, "host": d.Host}).Warn("Provider diagnostic")
+			OnDiagnostic: func(event balemeow.Diagnostic) {
+				logrus.WithFields(logrus.Fields{"provider": d.Provider, "connection_id": d.ConnectionID, "code": event.Code, "scheme": event.Scheme, "host": event.Host}).Warn("Provider diagnostic")
 			},
 			MediaSource: func(ctx context.Context, id string) (io.ReadCloser, balemeow.MediaInfo, error) {
 				reader, info, err := openProviderMedia(ctx, d, id, cfg.MediaRoot, st, mediaPool, refreshMediaProviders)
@@ -204,6 +204,17 @@ func run(parent context.Context, cfg config.Settings) error {
 	}
 	eitaaFactory := func(d domains.Device) domains.Client {
 		native, err := eitaameow.New(eitaameow.Config{Endpoint: cfg.EitaaEndpoint, UploadEndpoint: cfg.EitaaUploadEndpoint, DownloadEndpoint: cfg.EitaaDownloadEndpoint, APIID: cfg.EitaaAPIID, APIHash: cfg.EitaaAPIHash, ConnectionID: d.ConnectionID, PollInterval: cfg.EitaaPollInterval, MaxMediaBytes: cfg.MaxMediaBytes,
+			OnRecovery: func(stage, action, code string, failures int, retry time.Duration) {
+				log := logrus.WithFields(logrus.Fields{
+					"provider": d.Provider, "connection_id": d.ConnectionID, "stage": stage,
+					"action": action, "code": code, "failures": failures, "retry_after_ms": retry.Milliseconds(),
+				})
+				if code == "" {
+					log.Info("Eitaa recovery")
+				} else {
+					log.Warn("Eitaa recovery")
+				}
+			},
 			SaveMediaReference: func(ctx context.Context, peer domains.Peer, messageID string, media domains.ProviderMedia) (bool, error) {
 				return st.SaveProviderMedia(ctx, d.ConnectionID, peer, messageID, media)
 			},

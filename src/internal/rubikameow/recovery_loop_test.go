@@ -63,6 +63,10 @@ func TestOverduePeerRunsDuringDiscoveryBackoff(t *testing.T) {
 	require.Empty(t, c.Status().RecoveryIssue)
 	require.Equal(t, checkpointJSON(cp), r.raw)
 	deadline := r.chats.after
+	require.Equal(t, "retry_scheduled", c.Status().RecoveryAction)
+	require.Equal(t, deadline.UTC(), c.Status().NextRetryAt)
+	require.Equal(t, 1, c.Status().ConsecutiveFailures)
+	require.Zero(t, c.Status().LastSuccessfulSyncAt)
 	poll()
 	poll()
 	require.Equal(t, []string{"getChatsUpdates", "getMessagesUpdates"}, calls)
@@ -83,6 +87,9 @@ func TestOverduePeerRunsDuringDiscoveryBackoff(t *testing.T) {
 	r.chats.after = time.Time{}
 	poll()
 	require.True(t, c.lastSync.After(start))
+	require.Equal(t, c.lastSync.UTC(), c.Status().LastSuccessfulSyncAt)
+	require.Zero(t, c.Status().ConsecutiveFailures)
+	require.Equal(t, cp.Pending[0].RetryAt, c.Status().NextRetryAt.Unix())
 	require.Equal(t, "101", r.cp.State)
 	require.Equal(t, "message_peer_unavailable", c.Status().RecoveryIssue)
 	require.Len(t, logs, 3)

@@ -18,6 +18,7 @@ func (e *clientEntry) adminSnapshot(now time.Time) (domains.ConnectionStatus, *d
 	challenge := e.publicChallenge(now)
 	e.clientMu.RLock()
 	client := e.client
+	desired, busy, failures, next := e.desired, e.reconnecting, e.failures, e.nextConnect
 	e.clientMu.RUnlock()
 	status := cleanStatus(client.Status())
 	// Expired provider challenges can remain in a client's status until another
@@ -28,6 +29,22 @@ func (e *clientEntry) adminSnapshot(now time.Time) (domains.ConnectionStatus, *d
 		}
 	} else {
 		challenge = nil
+	}
+	switch {
+	case status.Auth == "auth_required" || challenge != nil:
+		status.RecoveryAction, status.NextRetryAt = "", time.Time{}
+	case busy || status.Transport == "connecting" || status.Transport == "handshaking":
+		status.RecoveryAction, status.NextRetryAt = "reconnecting", time.Time{}
+	case desired && status.Transport != "connected":
+		status.ConsecutiveFailures = failures
+		status.NextRetryAt = next.UTC()
+		status.RecoveryAction = "retry_scheduled"
+		if next.IsZero() || !now.Before(next) {
+			status.RecoveryAction = "reconnecting"
+			status.NextRetryAt = time.Time{}
+		}
+	case status.Recovery == "recovering" && status.RecoveryAction == "":
+		status.RecoveryAction = "syncing"
 	}
 	return status, challenge
 }
@@ -67,4 +84,41 @@ func maskedPhone(phone string) string {
 		return "••••"
 	}
 	return "••••••••" + string(digits[len(digits)-2:])
+}
+
+// Initial pairing and a restored session waiting for a worker are not revocations.
+func boundAccount(status *domains.ConnectionStatus, bound bool) {
+	status.RequiresReauth = bound && (status.Auth == "auth_required" ||
+		(status.Auth == "unauthenticated" && status.RecoveryAction == ""))
+	if status.RequiresReauth {
+		status.RecoveryAction, status.NextRetryAt = "login_required", time.Time{}
+	}
+}
+
+// Writers own e.mu. The brief clientMu section also publishes state to
+// adminSnapshot without waiting for any network call or the lifecycle lock.
+func (e *clientEntry) setDesired(desired bool) {
+	e.clientMu.Lock()
+	e.desired = desired
+	if !desired {
+		e.failures, e.nextConnect = 0, time.Time{}
+	}
+	e.clientMu.Unlock()
+}
+
+func (e *clientEntry) setReconnecting(active bool) {
+	e.clientMu.Lock()
+	e.reconnecting = active
+	e.clientMu.Unlock()
+}
+
+func (e *clientEntry) recordConnectResult(err error) {
+	e.clientMu.Lock()
+	defer e.clientMu.Unlock()
+	if err == nil {
+		e.failures, e.nextConnect = 0, time.Time{}
+		return
+	}
+	e.failures++
+	e.nextConnect = time.Now().Add(reconnectDelay(e.failures))
 }

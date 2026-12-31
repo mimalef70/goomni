@@ -38,6 +38,7 @@ type Config struct {
 	MediaSource        domains.MediaSource
 	MaxMediaBytes      int64
 	PollPermit         func(context.Context) (func(), error)
+	OnRecovery         func(stage, action, code string, failures int, retry time.Duration)
 	SaveMediaReference func(context.Context, domains.Peer, string, domains.ProviderMedia) (bool, error)
 }
 type privateSession struct {

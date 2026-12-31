@@ -11,6 +11,7 @@ import (
 
 const recoveryService = "bale.ghasedak.v1.GhasedakService"
 const maxRoutes = 4096
+const recoveryTimeout = 5 * time.Minute
 
 type recoveryCheckpoint struct {
 	Version int              `json:"version"`
@@ -24,10 +25,72 @@ func (c *Client) setRecovery(conn *connection, state, code string) {
 	defer c.mu.Unlock()
 	if c.conn == conn {
 		c.status.Recovery = state
+		c.status.RecoveryAction = ""
+		c.status.NextRetryAt = time.Time{}
+		if state == "recovering" {
+			conn.recoveryProgress = time.Now()
+		}
+		if state == "current" {
+			c.status.LastSuccessfulSyncAt = time.Now().UTC()
+		}
 		if code != "" {
 			c.status.LastError = code
 		}
 	}
+}
+
+// A quiet push account can be healthy indefinitely. Probe only an active
+// catch-up that has not committed a page in five minutes. The socket heartbeat
+// continues independently while the read-only authenticated RPC is in flight.
+func (c *Client) watchRecovery(conn *connection) {
+	timer := time.NewTimer(recoveryTimeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-conn.ctx.Done():
+			return
+		case <-timer.C:
+			timer.Reset(c.checkRecovery(conn))
+		}
+	}
+}
+
+func (c *Client) checkRecovery(conn *connection) time.Duration {
+	c.mu.Lock()
+	if c.conn != conn || c.status.Recovery != "recovering" {
+		c.mu.Unlock()
+		return recoveryTimeout
+	}
+	progress := conn.recoveryProgress
+	if remaining := time.Until(progress.Add(recoveryTimeout)); remaining > 0 {
+		c.mu.Unlock()
+		return remaining
+	}
+	c.status.RecoveryAction, c.status.NextRetryAt = "checking_session", time.Time{}
+	c.mu.Unlock()
+	c.reportDiagnostic("RECOVERY_CHECK_SESSION")
+	ctx, cancel := context.WithTimeout(conn.ctx, 15*time.Second)
+	_, err := c.discoverRecoveryRoutes(ctx)
+	cancel()
+	c.mu.Lock()
+	if c.conn != conn || c.status.Recovery != "recovering" || conn.recoveryProgress != progress {
+		c.mu.Unlock()
+		return recoveryTimeout
+	}
+	// Explicit revocation is handled by the transport. An inconclusive read
+	// must never clear a stored session or force a fresh login.
+	if err != nil {
+		c.status.RecoveryAction = "retry_probe"
+		c.status.NextRetryAt = time.Now().UTC().Add(time.Minute)
+		c.mu.Unlock()
+		c.reportDiagnostic(diagnosticCode(err, "RECOVERY_RETRY_PROBE"))
+		return time.Minute
+	}
+	c.status.RecoveryAction = "reconnecting"
+	c.mu.Unlock()
+	c.reportDiagnostic("RECOVERY_RECONNECT")
+	c.fail(conn, "RECOVERY_FAILED", false)
+	return recoveryTimeout
 }
 
 // Only call after the recovery work/checkpoint has been accepted by the sink.
@@ -234,6 +297,12 @@ func (c *Client) recoverRoutes(ctx context.Context, conn *connection) error {
 				conn.checkpoint.Routes[key] = previous
 				return err
 			}
+			c.mu.Lock()
+			if c.conn == conn {
+				conn.recoveryProgress = time.Now()
+				c.status.RecoveryAction, c.status.NextRetryAt = "", time.Time{}
+			}
+			c.mu.Unlock()
 			if diff.NeedMore {
 				if diff.State.Sequence == previous {
 					return updateFault("RECOVERY_RESPONSE_INVALID")
