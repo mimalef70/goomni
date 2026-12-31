@@ -184,6 +184,9 @@ func (c *Client) pollChannelPage(ctx context.Context, id string, ref object, sin
 				}
 				projected, handled, gap, err := c.projectStateUpdate(u, id)
 				if err != nil {
+					if c.skipUnreadableReceipt("updates.getChannelDifference", u.str("_"), err) {
+						continue
+					}
 					return syncError(err, "update:"+u.str("_"))
 				}
 				if handled {

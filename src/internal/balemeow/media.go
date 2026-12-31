@@ -194,16 +194,6 @@ func (c *Client) mediaDiagnostic(code string, u *url.URL) {
 	c.opts.OnDiagnostic(d)
 }
 
-// Official file URLs use a numbered gateway pool (observed file-gw1 and
-// file-gw4). Match the whole hostname rather than a broad ble.ir wildcard.
-func baleFileGateway(host string) bool {
-	if !strings.HasPrefix(host, "file-gw") || !strings.HasSuffix(host, ".ble.ir") {
-		return false
-	}
-	number := strings.TrimSuffix(strings.TrimPrefix(host, "file-gw"), ".ble.ir")
-	return number != "" && strings.Trim(number, "0123456789") == ""
-}
-
 func (c *Client) validateMediaURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
@@ -211,10 +201,9 @@ func (c *Client) validateMediaURL(raw string) (*url.URL, error) {
 		return nil, boundedError("UNTRUSTED_MEDIA_URL", "provider media URL must use HTTPS", 502)
 	}
 	host := strings.ToLower(u.Hostname())
-	// The provider's native upload/download RPCs returned these HTTPS hostnames.
-	// Allow the observed numbered file-gateway pool only; unrelated ble.ir
-	// hosts are not implicitly trusted.
-	allowed := host == "bale.ai" || strings.HasSuffix(host, ".bale.ai") || host == "upload-ts-siloo.ble.ir" || baleFileGateway(host)
+	// Bale serves files from changing subdomains of its own two domains. The
+	// leading dot keeps lookalikes such as evil-ble.ir out.
+	allowed := host == "bale.ai" || strings.HasSuffix(host, ".bale.ai") || strings.HasSuffix(host, ".ble.ir")
 	if len(c.opts.MediaAllowedHosts) > 0 {
 		allowed = false
 		for _, h := range c.opts.MediaAllowedHosts {

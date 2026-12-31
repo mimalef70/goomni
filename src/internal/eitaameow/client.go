@@ -283,7 +283,7 @@ func (c *Client) invokeProfile(ctx context.Context, method string, params object
 	}
 	value, err := c.codec.decodeResponse(method, raw)
 	if err != nil {
-		return nil, &domains.Error{Code: "PROVIDER_PROTOCOL_ERROR", Message: "Eitaa response could not be decoded", HTTP: 502, Ambiguous: mutating, Detail: "decode"}
+		return nil, &domains.Error{Code: "PROVIDER_PROTOCOL_ERROR", Message: "Eitaa response could not be decoded", HTTP: 502, Ambiguous: mutating, Detail: c.codec.decodeReason(method, raw, err)}
 	}
 	if ok, yes := value.(bool); yes {
 		return object{"acknowledged": ok}, nil

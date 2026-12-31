@@ -509,6 +509,9 @@ func (c *Client) pollPage(ctx context.Context, expected string, cp checkpoint, s
 			default:
 				projected, handled, gap, e := c.projectStateUpdate(update, "")
 				if e != nil {
+					if c.skipUnreadableReceipt("updates.getDifference", name, e) {
+						continue
+					}
 					return cp, syncError(e, "update:"+name)
 				}
 				if handled {

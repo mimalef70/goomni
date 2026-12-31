@@ -216,7 +216,10 @@ provider failures, batch acceptance failures, session checks and reconnects.
 `Eitaa recovery` logs carry a `reason`, such as
 `SESSION_RENEWAL_REJECTED:code_401:INVALID_LOGIN` or
 `PROVIDER_PROTOCOL_ERROR:update:updateNewMessage`. Provider text is logged only when
-it is an uppercase name without digits. After three refused session checks in a
+it is an uppercase name without digits. A `decode` reason names the method, the first
+response type, its size and the field where decoding stopped; an unknown type appears
+as its four-byte number. `action=skipped` means one invalid read receipt was dropped
+so the messages around it could continue. After three refused session checks in a
 row, about seven minutes after sync stops, the device reports `auth_required` with
 `recovery_action: login_required`. The stored session is kept and retried; sign in
 again through the normal login flow to replace it.

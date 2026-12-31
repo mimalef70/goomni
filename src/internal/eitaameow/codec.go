@@ -392,6 +392,38 @@ func (r *wireReader) tlBytes() ([]byte, error) {
 	}
 	return v, nil
 }
+
+// decodeError records where decoding stopped, using schema names only.
+type decodeError struct {
+	at  string
+	err error
+}
+
+func (e *decodeError) Error() string { return e.err.Error() }
+func (e *decodeError) Unwrap() error { return e.err }
+
+// decodeReason describes an undecodable response for logs: the method, the first
+// constructor, the size, and the field where decoding stopped. An unknown
+// constructor is shown as its four-byte number; no other response data is kept.
+func (c *codec) decodeReason(method string, raw []byte, err error) string {
+	root := "short"
+	if len(raw) >= 4 {
+		id := binary.LittleEndian.Uint32(raw)
+		root = fmt.Sprintf("0x%08x", id)
+		if d, ok := c.ids[id]; ok {
+			root = d.Predicate
+		} else if id == vectorID {
+			root = "vector"
+		}
+	}
+	at := "root"
+	var de *decodeError
+	if errors.As(err, &de) {
+		at = de.at
+	}
+	return fmt.Sprintf("decode:%s:root=%s:bytes=%d:at=%s:%s", method, root, len(raw), at, strings.ReplaceAll(err.Error(), " ", "_"))
+}
+
 func (c *codec) decodeResponse(method string, raw []byte) (any, error) {
 	d, ok := c.methods[method]
 	if !ok {
@@ -535,7 +567,7 @@ func (c *codec) decodeType(r *wireReader, t string, depth int) (any, error) {
 	}
 	d, ok := c.ids[id]
 	if !ok {
-		return nil, errors.New("unknown TL constructor")
+		return nil, fmt.Errorf("unknown TL constructor 0x%08x", id)
 	}
 	if d.Predicate == "gzip_packed" {
 		raw, e := r.tlBytes()
@@ -560,7 +592,7 @@ func (c *codec) decodeType(r *wireReader, t string, depth int) (any, error) {
 	}
 	passwordVariant := t == "EitaaPassword" && (d.Predicate == "account.password" || d.Predicate == "account.password2")
 	if t != "Object" && t != "X" && d.Type != t && !passwordVariant {
-		return nil, errors.New("unexpected TL result type")
+		return nil, errors.New("unexpected TL result type " + d.Predicate)
 	}
 	obj := object{"_": d.Predicate}
 	flags := map[string]uint32{}
@@ -583,6 +615,10 @@ func (c *codec) decodeType(r *wireReader, t string, depth int) (any, error) {
 		}
 		v, e := c.decodeType(r, typ, depth+1)
 		if e != nil {
+			var located *decodeError
+			if !errors.As(e, &located) {
+				e = &decodeError{at: d.Predicate + "." + p.Name, err: e}
+			}
 			return nil, e
 		}
 		obj[p.Name] = v

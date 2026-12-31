@@ -9,6 +9,18 @@ import (
 	"github.com/mimalef70/goomni/src/domains"
 )
 
+// skipUnreadableReceipt reports whether a rejected update was only a read
+// receipt. It carries no message, so losing one must not hold back the messages
+// that arrived in the same page. Nothing is guessed or delivered in its place.
+func (c *Client) skipUnreadableReceipt(stage, name string, err error) bool {
+	switch name {
+	case "updateReadHistoryInbox", "updateReadHistoryOutbox", "updateReadChannelInbox", "updateReadChannelOutbox":
+		c.reportRecovery(stage, "skipped", "UPDATE_SKIPPED", err, 0, 0)
+		return true
+	}
+	return false
+}
+
 // projectStateUpdate keeps provider state separate from observed time. Several
 // layer135 updates carry no date or peer; neither value is guessed from a page.
 func (c *Client) projectStateUpdate(u object, channelScope string) ([]domains.Event, bool, bool, error) {
@@ -18,12 +30,13 @@ func (c *Client) projectStateUpdate(u object, channelScope string) ([]domains.Ev
 	default:
 		return nil, false, false, nil
 	}
+	reject := func(field string) error { return syncError(protocolError(), "update:"+name+":"+field) }
 	payload := object{"provider_update": name, "timestamp_source": "observed"}
 	for _, key := range []string{"pts", "pts_count"} {
 		if value, present := u[key]; present {
 			n, e := integer(value)
 			if e != nil || n < 0 || n > 2147483647 {
-				return nil, true, false, protocolError()
+				return nil, true, false, reject(key)
 			}
 			payload[key] = strconv.FormatInt(n, 10)
 		}
@@ -32,20 +45,20 @@ func (c *Client) projectStateUpdate(u object, channelScope string) ([]domains.Ev
 	if _, present := u["channel_id"]; present {
 		n := u.num("channel_id")
 		if n < 1 {
-			return nil, true, false, protocolError()
+			return nil, true, false, reject("channel_id")
 		}
 		peer = c.normalizedPeer(domains.Peer{Type: "channel", ID: strconv.FormatInt(n, 10)})
 	} else if value := asObject(u["peer"]); value != nil {
 		var e error
 		peer, e = publicPeer(value)
 		if e != nil {
-			return nil, true, false, e
+			return nil, true, false, reject("peer")
 		}
 		peer = c.normalizedPeer(peer)
 	}
 	unresolved := peer.ID == ""
 	if channelScope != "" && (unresolved || peerWireID(peer) != channelScope || (peer.Type != "channel" && !isSupergroup(peer))) {
-		return nil, true, false, protocolError()
+		return nil, true, false, reject("channel_scope")
 	}
 	payload["peer_resolved"] = !unresolved
 	events := []domains.Event{}
@@ -60,14 +73,17 @@ func (c *Client) projectStateUpdate(u object, channelScope string) ([]domains.Ev
 	}
 	switch name {
 	case "updateReadHistoryInbox", "updateReadHistoryOutbox", "updateReadChannelInbox", "updateReadChannelOutbox":
-		if unresolved || u.num("max_id") < 0 || u.num("max_id") > 2147483647 {
-			return nil, true, false, protocolError()
+		if unresolved {
+			return nil, true, false, reject("peer")
+		}
+		if u.num("max_id") < 0 || u.num("max_id") > 2147483647 {
+			return nil, true, false, reject("max_id")
 		}
 		kind, scope := "message.read", "outbox"
 		if name == "updateReadHistoryInbox" || name == "updateReadChannelInbox" {
 			kind, scope = "message.read_by_me", "inbox"
 			if u.num("still_unread_count") < 0 {
-				return nil, true, false, protocolError()
+				return nil, true, false, reject("still_unread_count")
 			}
 			payload["unread_count"] = u.num("still_unread_count")
 		}
@@ -79,14 +95,14 @@ func (c *Client) projectStateUpdate(u object, channelScope string) ([]domains.Ev
 	default:
 		values, ok := u["messages"].([]any)
 		if !ok || len(values) > 1000 {
-			return nil, true, false, protocolError()
+			return nil, true, false, reject("messages")
 		}
 		numbers := []int64{}
 		seen := map[int64]bool{}
 		for _, v := range values {
 			n, e := integer(v)
 			if e != nil || n < 1 || n > 2147483647 {
-				return nil, true, false, protocolError()
+				return nil, true, false, reject("messages")
 			}
 			if !seen[n] {
 				numbers = append(numbers, n)

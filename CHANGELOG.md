@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Bale files are accepted from any `ble.ir` subdomain over HTTPS. Hosts such as
+  `file-cdn7.ble.ir` were rejected before, so those files failed.
+- An invalid Eitaa read receipt no longer blocks the messages that arrive with it.
+  The receipt is skipped and logged with `action=skipped`.
+- When an Eitaa response cannot be decoded, the `Eitaa recovery` reason names the
+  method, response type, size and field where decoding stopped, without content.
+
 ## 2.5.1 — 2026-12-31
 
 Eitaa accounts recover from refused sessions and full contact caches, old uploads

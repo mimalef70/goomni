@@ -389,22 +389,22 @@ func TestObservedSilooUploadHostnameAllowlist(t *testing.T) {
 	c := New(Options{})
 	_, err := c.validateMediaURL("https://upload-ts-siloo.ble.ir/upload?signature=fixture")
 	require.NoError(t, err)
-	for _, denied := range []string{"http://upload-ts-siloo.ble.ir/upload", "https://other.ble.ir/upload", "https://upload-ts-siloo.ble.ir.attacker.test/upload", "https://upload-ts-siloo.ble.ir@attacker.test/upload"} {
+	for _, denied := range []string{"http://upload-ts-siloo.ble.ir/upload", "https://upload-ts-siloo.ble.ir.attacker.test/upload", "https://upload-ts-siloo.ble.ir@attacker.test/upload"} {
 		_, err = c.validateMediaURL(denied)
 		require.Equal(t, "UNTRUSTED_MEDIA_URL", codeOf(err))
 	}
 }
 
-func TestObservedProviderDownloadHostOnly(t *testing.T) {
+func TestProviderMediaHostsStayOnBaleDomains(t *testing.T) {
 	c := New(Options{})
-	for _, allowed := range []string{"https://file-gw1.ble.ir/download?signature=fixture", "https://file-gw4.ble.ir/download", "https://file-gw12.ble.ir/download"} {
+	for _, allowed := range []string{"https://file-gw1.ble.ir/download?signature=fixture", "https://file-cdn7.ble.ir/download", "https://upload-ts-siloo.ble.ir/upload", "https://new-pool.ble.ir/download", "https://FILE-CDN7.BLE.IR/download", "https://files.bale.ai/download"} {
 		if _, err := c.validateMediaURL(allowed); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", allowed, err)
 		}
 	}
-	for _, denied := range []string{"http://file-gw4.ble.ir/download", "https://file-gw.ble.ir/download", "https://file-gwX.ble.ir/download", "https://x.file-gw4.ble.ir/download", "https://file-gw4.ble.ir.attacker.test/download", "https://file-gw4.ble.ir@attacker.test/download"} {
+	for _, denied := range []string{"http://file-gw4.ble.ir/download", "https://ble.ir/download", "https://evil-ble.ir/download", "https://evilble.ir/download", "https://file-gw4.ble.ir.attacker.test/download", "https://file-gw4.ble.ir@attacker.test/download", "https://user:password@file-gw4.ble.ir/download"} {
 		if _, err := c.validateMediaURL(denied); err == nil {
-			t.Fatalf("unobserved or insecure media host accepted: %s", denied)
+			t.Fatalf("untrusted media URL accepted: %s", denied)
 		}
 	}
 }
