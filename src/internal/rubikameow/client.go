@@ -28,6 +28,7 @@ type Config struct {
 	LoadCheckpoint                                 func(context.Context, string) (string, error)
 	LoadCheckpointPage                             func(context.Context, string, string) (map[string]string, error)
 	PollPermit                                     func(context.Context) (func(), error)
+	OnDiagnostic                                   func(Diagnostic)
 	MediaSource                                    domains.MediaSource
 	MaxMediaBytes                                  int64
 	SaveMediaReference                             func(context.Context, domains.Peer, string, domains.ProviderMedia) (bool, error)
@@ -56,6 +57,7 @@ type Client struct {
 	key                 *rsa.PrivateKey
 	challenge           authChallenge
 	status              domains.ConnectionStatus
+	lastSync            time.Time // connection start until the first committed account poll
 	api, socket         string
 	cancel              context.CancelFunc
 	done                chan struct{}
@@ -124,6 +126,9 @@ func (c *Client) Status() domains.ConnectionStatus {
 func (c *Client) setStatus(auth, transport, recovery, code string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.setStatusLocked(auth, transport, recovery, code)
+}
+func (c *Client) setStatusLocked(auth, transport, recovery, code string) {
 	if auth != "" {
 		c.status.Auth = auth
 	}
@@ -132,6 +137,10 @@ func (c *Client) setStatus(auth, transport, recovery, code string) {
 	}
 	if recovery != "" {
 		c.status.Recovery = recovery
+		// A connection-wide failure takes precedence over a stale peer warning.
+		if code != "" && c.status.RecoveryIssue == "message_peer_unavailable" {
+			c.status.RecoveryIssue = ""
+		}
 		if c.status.RecoveryIssue == "chat_state_expired" || c.status.RecoveryIssue == "message_state_expired" {
 			c.status.Recovery = "gap_detected"
 		}

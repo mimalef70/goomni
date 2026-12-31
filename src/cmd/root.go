@@ -223,6 +223,23 @@ func run(parent context.Context, cfg config.Settings) error {
 	rubikaFactory := func(d domains.Device) domains.Client {
 		native, err := rubikameow.New(rubikameow.Config{DiscoveryEndpoint: cfg.RubikaDiscoveryEndpoint, APIEndpoint: cfg.RubikaAPIEndpoint, SocketEndpoint: cfg.RubikaSocketEndpoint, ConnectionID: d.ConnectionID, MaxMediaBytes: cfg.MaxMediaBytes,
 			DirectMessagesOnly: cfg.RubikaDirectMessagesOnly,
+			OnDiagnostic: func(event rubikameow.Diagnostic) {
+				log := logrus.WithFields(logrus.Fields{
+					"provider": d.Provider, "connection_id": d.ConnectionID,
+					"stage": event.Stage, "action": event.Action, "code": event.Code,
+					"pending": event.Pending, "failures": event.Failures,
+					"retry_after_ms": event.RetryAfter.Milliseconds(),
+					"sync_age_ms":    event.SinceSync.Milliseconds(),
+				})
+				if event.PeerTag != "" {
+					log = log.WithField("peer_tag", event.PeerTag)
+				}
+				if event.Code == "" {
+					log.Info("Rubika recovery")
+				} else {
+					log.Warn("Rubika recovery")
+				}
+			},
 			LoadCheckpointPage: func(ctx context.Context, prefix, after string) (map[string]string, error) {
 				return st.ScopedCheckpointPage(ctx, d.ConnectionID, prefix, after)
 			},

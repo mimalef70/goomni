@@ -185,14 +185,29 @@ independent channel difference stream; only an actual `differenceTooLong` or
 An update without enough metadata to bind deleted/read message IDs to a peer has
 the separate `unresolved_message_peer` reason. Unsupported variants remain
 durable diagnostics and coverage warnings, without inventing a lost inbox.
-A Rubika peer-specific read failure retains the peer's durable recovery work and
-retries it after a bounded delay. Other peers and account-update discovery continue;
-`recovery_issue: message_peer_unavailable` with `last_error: RECOVERY_FAILED` means
-coverage is incomplete, not that the whole account is disconnected. A peer auth
-rejection clears the account session only if the bound-self identity read also
-confirms authentication loss. Persistence and account-wide transport/rate failures
-still stop checkpoint advancement. Initial boundary discovery validates message
-identity and time without decoding historical attachment references.
+
+Rubika retries an unavailable peer after one minute and keeps its durable cursor.
+`recovery_issue: message_peer_unavailable` indicates incomplete coverage. Account
+discovery and due peers take turns with independent failure backoffs. A provider
+rate limit pauses both. Each failed page retains its previous checkpoint. A
+successful peer retry cannot clear an account discovery failure. Initial boundary
+discovery validates message identity and time without decoding historical
+attachment references.
+
+After five minutes without a committed `getChats` or `getChatsUpdates` page
+on the current connection, Rubika recovery checks the bound user with
+`getUserInfo`. Empty successful pages count, so quiet accounts can stay connected.
+Socket heartbeats and individual peer reads do not reset this timer. A matching
+identity hands the connection to the normal reconnect worker. A confirmed auth
+rejection or identity mismatch requires sign-in again. An inconclusive check
+preserves the session and retries after a minute. A successful account poll
+during the check supersedes its result. An explicit auth error during recovery
+can also trigger an earlier identity check.
+
+Filter `Rubika recovery` logs by `connection_id`. Inspect `stage`, `action`,
+`code`, `failures`, `pending`, `retry_after_ms` and `sync_age_ms` to distinguish
+provider failures, batch acceptance failures, session checks and reconnects.
+`peer_tag` correlates retries within a connection without logging peer IDs.
 
 Initial attachment starts from a durable provider baseline. Eitaa and Rubika
 retain a second-precision first-attachment boundary across reconnects. Message

@@ -37,6 +37,45 @@ func reconnectTestRegistry(t *testing.T, factory domains.ClientFactory) *domains
 	return r
 }
 
+func TestRubikaRecoveryReconnectsOnlyValidatedSession(t *testing.T) {
+	for _, auth := range []string{"authenticated", "auth_required"} {
+		t.Run(auth, func(t *testing.T) {
+			client := &fakeClient{status: domains.ConnectionStatus{
+				Auth: auth, Transport: "disconnected", Recovery: "degraded", LastError: "RECOVERY_FAILED",
+			}}
+			if auth == "auth_required" {
+				client.status.LastError = "AUTH_REQUIRED"
+			}
+			registry := reconnectTestRegistry(t, func(domains.Device) domains.Client { return client })
+			s, st := testService(t, Options{Providers: registry, ReconnectWorkers: 1}, nil)
+			d, err := st.CreateDevice(s.ctx, "stalled", domains.ProviderRubika)
+			require.NoError(t, err)
+			session := &domains.Session{Provider: d.Provider, Version: 1, UserID: "u0self", Token: "synthetic"}
+			require.NoError(t, st.SaveSession(s.ctx, d.ConnectionID, session))
+			e, err := s.entry(d)
+			require.NoError(t, err)
+			e.desired = true
+			cursor := reconnectCursor{}
+			s.reconnectPass(&cursor)
+			s.wg.Wait()
+			status, err := s.Status(s.ctx, d.ID)
+			require.NoError(t, err)
+			saved, err := st.LoadSession(s.ctx, d.ConnectionID)
+			require.NoError(t, err)
+			if auth == "auth_required" {
+				require.Equal(t, "AUTH_REQUIRED", status.LastError)
+				require.Equal(t, "disconnected", status.Transport)
+				require.False(t, e.desired)
+				require.Nil(t, saved)
+			} else {
+				require.Equal(t, "connected", status.Transport)
+				require.True(t, e.desired)
+				require.Equal(t, session, saved)
+			}
+		})
+	}
+}
+
 func TestReconnectHungProvidersLeaveHealthyProviderCapacity(t *testing.T) {
 	started := make(chan domains.Provider, 10)
 	factory := func(d domains.Device) domains.Client {

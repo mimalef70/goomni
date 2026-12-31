@@ -18,7 +18,11 @@ import (
 	"github.com/mimalef70/goomni/src/domains"
 )
 
-const accountScope = "rubika.chats"
+const (
+	accountScope = "rubika.chats"
+	// Reserve room for a full discovery page in the 4000-peer checkpoint.
+	maxPendingBeforeDiscovery = 3000
+)
 
 type pendingChat struct {
 	RetryAt     int64  `json:"retry_at,omitempty"`
@@ -98,6 +102,7 @@ func (c *Client) Connect(context.Context, *domains.Session, domains.Sink) error 
 }
 func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink domains.BatchSink) (retErr error) {
 	sink = c.withStoryMedia(sink)
+	stage := "connect"
 	defer func() {
 		if retErr != nil {
 			auth, code := "", "CONNECTION_FAILED"
@@ -106,6 +111,7 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 				auth, code = "auth_required", "AUTH_REQUIRED"
 			}
 			c.setStatus(auth, "disconnected", "degraded", code)
+			c.report(Diagnostic{Stage: stage, Action: "connect_failed"}, retErr)
 		}
 	}()
 	c.connectMu.Lock()
@@ -130,6 +136,7 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 	c.key = key
 	c.mu.Unlock()
 	c.setStatus("authenticated", "connecting", "recovering", "")
+	stage = "getUserInfo"
 	profile, e := c.invoke(ctx, "getUserInfo", object{"user_guid": ps.UserID}, false, "")
 	var registrationError *domains.Error
 	if errors.As(e, &registrationError) && registrationError.Code == "DEVICE_REGISTRATION_REQUIRED" {
@@ -142,6 +149,7 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 			return protocolError()
 		}
 		hash := sha256.Sum256(public)
+		stage = "registerDevice"
 		_, e = c.invoke(ctx, "registerDevice", object{
 			"token_type": "Web", "token": "", "lang_code": "fa",
 			"app_version":    "PW_" + clientIdentity().str("app_version"),
@@ -151,6 +159,7 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 		if e != nil {
 			return e
 		}
+		stage = "getUserInfo"
 		profile, e = c.invoke(ctx, "getUserInfo", object{"user_guid": ps.UserID}, false, "")
 	}
 	if e != nil {
@@ -159,6 +168,7 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 	if asObject(profile["user"]).str("user_guid") != ps.UserID {
 		return domains.E("ACCOUNT_CHANGED", "Rubika session changed account", 409)
 	}
+	stage = "load_checkpoint"
 	raw, cp, e := c.loadRecoveryCheckpoint(ctx, ps.UserID, sink)
 	if e != nil {
 		return e
@@ -180,6 +190,7 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 	// The connection owns its lifetime after the request completes. The gateway
 	// cancels it through Disconnect on shutdown/logout; request timeout only
 	// bounds dialing and initial validation.
+	stage = "socket"
 	conn, _, e := websocket.Dial(ctx, socketURL, &websocket.DialOptions{HTTPClient: c.http})
 	if e != nil {
 		return domains.E("PROVIDER_TRANSPORT_ERROR", "Rubika socket connection failed", 502)
@@ -190,98 +201,88 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 		conn.CloseNow()
 		return domains.E("PROVIDER_TRANSPORT_ERROR", "Rubika socket handshake failed", 502)
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cancel := context.WithCancelCause(context.Background())
 	done := make(chan struct{})
 	c.mu.Lock()
-	c.cancel = cancel
+	c.cancel = func() { cancel(nil) }
 	c.done = done
+	c.lastSync = time.Now()
 	c.mu.Unlock()
 	c.setStatus("authenticated", "connected", "degraded", "")
+	c.report(Diagnostic{Stage: "socket", Action: "connected", Pending: len(cp.Pending)}, nil)
 	aesKey, _ := authKey(ps.Auth)
 	go func() {
 		defer close(done)
 		defer conn.CloseNow()
-		defer cancel()
+		defer cancel(nil)
 		var workers sync.WaitGroup
 		if !c.cfg.DirectMessagesOnly {
-			workers.Add(1)
-			go func() {
-				defer workers.Done()
-				c.pollRubino(runCtx, sink)
-			}()
+			workers.Go(func() { c.pollRubino(runCtx, sink) })
 		}
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() { c.watchRecovery(runCtx, cancel) })
+		workers.Go(func() {
+			// A slow recovery call must not block socket heartbeats.
+			for {
+				if err := conn.Write(runCtx, websocket.MessageText, []byte(`{}`)); err != nil {
+					if runCtx.Err() == nil {
+						c.report(Diagnostic{Stage: "heartbeat", Action: "disconnected", Code: "WRITE_FAILED"}, nil)
+					}
+					cancel(err)
+					return
+				}
+				select {
+				case <-runCtx.Done():
+					return
+				case <-time.After(pollJitter(10 * time.Second)):
+				}
+			}
+		})
+		workers.Go(func() {
 			ticker := time.NewTimer(0)
 			defer ticker.Stop()
-			failures := 0
-			nextPoll := time.Time{}
-			nextHeartbeat := time.Time{}
+			cp.Pending = c.recoveryPeers(cp.Pending)
+			loop := recoveryLoop{raw: raw, cp: cp}
 			for {
 				select {
 				case <-runCtx.Done():
 					return
 				case <-ticker.C:
 				}
+				if err := loop.poll(runCtx, c, sink); err != nil {
+					cancel(err)
+					return
+				}
 				ticker.Reset(pollJitter(time.Second))
-				if !time.Now().Before(nextHeartbeat) {
-					if e := conn.Write(runCtx, websocket.MessageText, []byte(`{}`)); e != nil {
-						cancel()
-						return
-					}
-					nextHeartbeat = time.Now().Add(pollJitter(10 * time.Second))
-				}
-				if time.Now().Before(nextPoll) {
-					continue
-				}
-				next, e := c.recoverPage(runCtx, raw, cp, sink)
-				if e != nil {
-					if c.recoveryAuthRequired(runCtx, e) {
-						c.setStatus("auth_required", "disconnected", "degraded", "AUTH_REQUIRED")
-						cancel()
-						return
-					}
-					failures = min(failures+1, 3)
-					nextPoll = time.Now().Add(pollJitter(min(10*time.Second*time.Duration(1<<failures), 60*time.Second)))
-					c.setStatus("", "connected", "degraded", "RECOVERY_FAILED")
-					continue
-				}
-				failures = 0
-				delay := 10 * time.Second
-				if next.Listing || next.RefreshPeers {
-					delay = time.Second
-				}
-				for _, peer := range next.Pending {
-					if peer.RetryAt <= time.Now().Unix() {
-						delay = time.Second
-						break
-					}
-				}
-				nextPoll = time.Now().Add(pollJitter(delay))
-				raw = checkpointJSON(next)
-				cp = next
-				c.setRecoveryStatus(cp)
 			}
-		}()
+		})
 		code := "CONNECTION_LOST"
 		for {
 			_, frame, e := conn.Read(runCtx)
 			if e != nil {
+				if runCtx.Err() == nil {
+					c.report(Diagnostic{Stage: "socket", Action: "disconnected", Code: code}, nil)
+				}
 				break
 			}
 			if e = c.acceptFrame(runCtx, frame, aesKey, sink); e != nil {
 				code = "UPDATE_ACCEPTANCE_FAILED"
+				if runCtx.Err() == nil {
+					c.report(Diagnostic{Stage: "accept_frame", Action: "disconnected"}, e)
+				}
 				break
 			}
 		}
-		cancel()
+		cancel(nil)
 		conn.CloseNow()
 		workers.Wait()
-		if c.Status().Auth == "auth_required" {
-			code = "AUTH_REQUIRED"
+		switch context.Cause(runCtx) {
+		case errAuthLost:
+			c.setStatus("auth_required", "disconnected", "degraded", "AUTH_REQUIRED")
+		case errStalled:
+			c.setStatus("", "disconnected", "degraded", "RECOVERY_FAILED")
+		default:
+			c.setStatus("", "disconnected", "degraded", code)
 		}
-		c.setStatus("", "disconnected", "degraded", code)
 	}()
 	return nil
 }
@@ -295,16 +296,20 @@ func (c *Client) recoverPage(ctx context.Context, expected string, cp checkpoint
 	}
 	cp.Pending = c.recoveryPeers(cp.Pending)
 	next := cp
-	if len(cp.Pending) > 0 && (!cp.PollChats || len(cp.Pending) > 3000) {
+	if len(cp.Pending) > 0 && (!cp.PollChats || len(cp.Pending) > maxPendingBeforeDiscovery) {
 		// Rotate a peer with another bounded page behind its neighbours. A busy
 		// conversation must not monopolize account recovery after an outage.
-		remaining := append([]pendingChat(nil), cp.Pending[min(4, len(cp.Pending)):]...)
-		for i := 0; i < min(4, len(cp.Pending)); i++ {
-			peer := cp.Pending[i]
-			if peer.RetryAt > time.Now().Unix() {
+		remaining := make([]pendingChat, 0, len(cp.Pending))
+		var rotated []pendingChat
+		var diagnostics []Diagnostic
+		now, attempts := time.Now().Unix(), 0
+		for _, peer := range cp.Pending {
+			if attempts == 4 || peer.RetryAt > now {
 				remaining = append(remaining, peer)
 				continue
 			}
+			attempts++
+			retrying := peer.RetryAt > 0
 			acceptanceFailed := false
 			gap, e := c.recoverPeer(ctx, peer, func(ctx context.Context, batch domains.EventBatch) error {
 				err := sink(ctx, batch)
@@ -317,26 +322,40 @@ func (c *Client) recoverPage(ctx context.Context, expected string, cp checkpoint
 			}
 			if errors.Is(e, errMoreMessages) {
 				peer.RetryAt = 0
-				remaining = append(remaining, peer)
+				rotated = append(rotated, peer)
 				continue
 			}
 			if e != nil {
 				// Keep unreadable work durable, but let other conversations and
 				// account updates proceed. Storage/admission/global failures must
 				// still abort; they cannot be treated as one unavailable peer.
-				if acceptanceFailed || !c.retryRecoveryPeer(ctx, e) {
+				if acceptanceFailed {
 					return cp, e
 				}
+				if failure := c.accountFailureForPeer(ctx, e); failure != nil {
+					return cp, failure
+				}
 				peer.RetryAt = time.Now().Add(time.Minute).Unix()
-				remaining = append(remaining, peer)
+				rotated = append(rotated, peer)
+			}
+			if e != nil || retrying {
+				d := Diagnostic{Stage: "peer", PeerTag: eventHash(c.cfg.ConnectionID + "|" + peer.GUID)[:12], Action: "resumed"}
+				if e != nil {
+					d.Action, d.Code, d.RetryAfter = "deferred", diagnosticCode(e), time.Minute
+				}
+				diagnostics = append(diagnostics, d)
 			}
 		}
-		next.Pending = remaining
+		next.Pending = append(remaining, rotated...)
 		// Account updates must still discover new messages while a peer is
 		// deferred or paging. Reserving 1000 slots bounds the durable queue.
 		next.PollChats = true
 		if e := sink(ctx, domains.EventBatch{Checkpoints: []domains.CheckpointTransition{{Scope: c.accountCheckpointScope(), Expected: expected, Next: checkpointJSON(next)}}}); e != nil {
 			return cp, e
+		}
+		for _, d := range diagnostics {
+			d.Pending = len(next.Pending)
+			c.report(d, nil)
 		}
 		return next, nil
 	}
@@ -958,6 +977,10 @@ func (c *Client) setRecoveryStatus(cp checkpoint) {
 	cp.Pending = c.recoveryPeers(cp.Pending)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.lastSync.IsZero() && time.Since(c.lastSync) >= syncTimeout {
+		c.setStatusLocked("", "connected", "degraded", "RECOVERY_FAILED")
+		return
+	}
 	c.status.Recovery = "current"
 	if cp.Gap || c.status.UnsupportedUpdatesObserved {
 		c.status.Recovery = "degraded"
