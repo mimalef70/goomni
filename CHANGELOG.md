@@ -23,6 +23,8 @@ their own.
   account. Provider rate limits pause the whole account's recovery.
 - Device status adds `last_successful_sync_at`, `next_retry_at`,
   `consecutive_failures`, `recovery_action` and `requires_reauth`.
+- Update Vite, parse5 and other build-time packages of the administrative UI for
+  npm audit advisories.
 - The stalled-connection recovery and the history cleanup have synthetic test
   coverage; neither has a recorded live acceptance run yet.
 
