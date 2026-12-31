@@ -142,9 +142,9 @@ func TestPollQueuesRecoverIndependently(t *testing.T) {
 				}
 				return object{"_": "updates.channelDifferenceEmpty", "pts": 7, "final": true}, 200
 			})
-			c.cfg.OnRecovery = func(stage, action, code string, failures int, delay time.Duration) {
-				if stage != failing || action != "retry" || code != "RECOVERY_FAILED" || failures == 0 || delay <= 0 {
-					t.Errorf("bad recovery report %s %s %s", stage, action, code)
+			c.cfg.OnRecovery = func(r RecoveryReport) {
+				if r.Stage != failing || r.Action != "retry" || r.Code != "RECOVERY_FAILED" || r.Reason != "PROVIDER_HTTP_ERROR:http_503" || r.Failures == 0 || r.RetryAfter <= 0 {
+					t.Errorf("bad recovery report %+v", r)
 				}
 				retries.Add(1)
 			}

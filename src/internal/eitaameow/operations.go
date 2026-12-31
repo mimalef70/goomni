@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mimalef70/goomni/src/domains"
@@ -25,6 +26,37 @@ type callRequest struct {
 	HideSender bool         `json:"hide_sender"`
 }
 
+const maxPeers = 6000
+
+// admitPeer makes room for one new reference. A full cache must never block
+// message sync. Broadcast channels give way to people and groups, and a new
+// channel is skipped rather than rotated through a full cache.
+func admitPeer(peers map[string]object, typ string, page map[string]bool) bool {
+	if len(peers) < maxPeers {
+		return true
+	}
+	if typ == "channel" {
+		return false
+	}
+	spare := ""
+	for key := range peers {
+		if page[key] {
+			continue
+		}
+		if strings.HasPrefix(key, "channel:") {
+			delete(peers, key)
+			return true
+		}
+		spare = key
+	}
+	// Recent people and groups can be resolved again from the dialog list.
+	if spare == "" {
+		return false
+	}
+	delete(peers, spare)
+	return true
+}
+
 func (c *Client) rememberEntities(ctx context.Context, response object) error {
 	c.persistMu.Lock()
 	defer c.persistMu.Unlock()
@@ -36,6 +68,7 @@ func (c *Client) rememberEntities(ctx context.Context, response object) error {
 	}
 	c.mu.RUnlock()
 	changed := false
+	page := make(map[string]bool)
 	for _, key := range []string{"users", "chats", "items"} {
 		for _, entity := range asObjects(response[key]) {
 			id := entity.num("id")
@@ -88,6 +121,10 @@ func (c *Client) rememberEntities(ctx context.Context, response object) error {
 			}
 			old, _ := json.Marshal(next.Peers[k])
 			newRef, _ := json.Marshal(ref)
+			page[k] = true
+			if next.Peers[k] == nil && !admitPeer(next.Peers, typ, page) {
+				continue
+			}
 			if string(old) != string(newRef) {
 				next.Peers[k] = ref
 				changed = true
@@ -96,9 +133,6 @@ func (c *Client) rememberEntities(ctx context.Context, response object) error {
 	}
 	if !changed {
 		return nil
-	}
-	if len(next.Peers) > 6000 {
-		return domains.E("PROVIDER_LIMIT", "Eitaa peer cache limit reached", 503)
 	}
 	if c.cfg.PersistSession != nil {
 		raw, err := json.Marshal(next)

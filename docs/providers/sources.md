@@ -233,7 +233,8 @@ schema and Rubingo notice files. No GPL implementation was ported.
 
 The same Eitaa worker declares `eitta_error` (constructor -404, integer code and
 TL string text), which is absent from the MIT catalog. The codec recognizes
-that reviewed layout and maps only known diagnostics, without exposing raw text.
+that reviewed layout and maps only known diagnostics. API errors never expose raw
+text; local recovery logs keep only an uppercase error name without digits.
 
 Rubika discovery currently returns `default_sockets` as a bounded array of
 WebSocket URLs. `NOT_REGISTERED` requests device registration rather than account

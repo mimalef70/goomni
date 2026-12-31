@@ -71,6 +71,11 @@ func (c *Client) renewSession(ctx context.Context, previous string) error {
 		}
 		response, err = c.invokeOnce(ctx, "eitaaRefreshToken", params, false, false)
 	}
+	if errors.As(err, &de) && de.Code == "SESSION_REFRESH_REQUIRED" {
+		// The renewal itself asked for a renewal. Another attempt with the same
+		// token cannot make progress, but one refusal is not proof of revocation.
+		return &domains.Error{Code: "SESSION_RENEWAL_REJECTED", Message: "Eitaa refused to renew the session", HTTP: 503, Detail: de.Detail}
+	}
 	if err != nil {
 		return err
 	}

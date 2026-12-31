@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- When Eitaa keeps refusing to renew a session, device status now reports
+  `auth_required` instead of `authenticated`, and new sends fail with
+  `AUTH_REQUIRED`. The stored session is kept and polling continues, so the status
+  clears by itself if Eitaa accepts the session again.
+- A new Eitaa sign-in can start over a refused session. The old session is
+  replaced only after the new sign-in succeeds.
+- A full Eitaa peer cache (6,000 entries) no longer stops message sync. People and
+  groups replace broadcast channels; new broadcast channels are skipped while full.
+- `Eitaa recovery` logs add a `reason` with the exact failure, without message
+  content, account IDs or free-form provider text.
+
 ## 2.5.0 — 2026-12-31
 
 Old event and webhook history is now deleted automatically, so the database no

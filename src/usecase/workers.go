@@ -99,7 +99,7 @@ func (s *serviceRuntime) processOperation(op domains.Operation) {
 		return
 	}
 	state := e.client.Status()
-	if state.Auth == "auth_required" || state.Auth == "logged_out" || (!e.desired && state.Auth == "unauthenticated") {
+	if state.Auth == "auth_required" || state.Auth == "logged_out" || (!e.desired && state.Auth == "unauthenticated") || state.RecoveryAction == "login_required" {
 		finish("failed", nil, "AUTH_REQUIRED", "account authentication is required")
 		return
 	}

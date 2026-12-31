@@ -17,6 +17,8 @@ type Error struct {
 	Ambiguous         bool   `json:"-"`
 	Retryable         bool   `json:"-"`
 	RetryAfterSeconds int64  `json:"retry_after_seconds,omitempty"`
+	// Detail is a private-data-free label for local logs, never an API field.
+	Detail string `json:"-"`
 }
 
 func (e *Error) Error() string { return e.Message }

@@ -175,7 +175,10 @@ func (s *AccountService) StartAuth(ctx context.Context, id, phone string) (domai
 	if err != nil {
 		return domains.Challenge{}, err
 	}
-	if session != nil {
+	// A session the provider keeps refusing stays stored until the new sign-in
+	// succeeds and replaces it.
+	refused := session != nil && e.client.Status().RecoveryAction == "login_required"
+	if session != nil && !refused {
 		return domains.Challenge{}, domains.E("ALREADY_AUTHENTICATED", "log out before starting a new authentication challenge", 409)
 	}
 	e.authMetaMu.Lock()
@@ -192,7 +195,13 @@ func (s *AccountService) StartAuth(ctx context.Context, id, phone string) (domai
 	e.setDesired(false)
 	challenge, err := e.client.StartAuth(ctx, phone)
 	if err != nil {
+		e.setDesired(refused) // the refused session keeps retrying on its own
 		return domains.Challenge{}, safeError(err)
+	}
+	if refused {
+		if err = e.client.Disconnect(ctx); err != nil {
+			return domains.Challenge{}, safeError(err)
+		}
 	}
 	now = time.Now().UTC()
 	if challenge.ID == "" {

@@ -212,6 +212,18 @@ Filter `Rubika recovery` logs by `connection_id`. Inspect `stage`, `action`,
 provider failures, batch acceptance failures, session checks and reconnects.
 `peer_tag` correlates retries within a connection without logging peer IDs.
 
+`Eitaa recovery` logs carry a `reason`, such as
+`SESSION_RENEWAL_REJECTED:code_401:INVALID_LOGIN` or
+`PROVIDER_PROTOCOL_ERROR:update:updateNewMessage`. Provider text is logged only when
+it is an uppercase name without digits. After three refused session checks in a
+row, about seven minutes after sync stops, the device reports `auth_required` with
+`recovery_action: login_required`. The stored session is kept and retried; sign in
+again through the normal login flow to replace it.
+
+Eitaa keeps at most 6,000 peer references per account. When the list is full,
+people and groups replace broadcast channels, and new broadcast channels are not
+polled or addressable until space is available. Message sync continues.
+
 Initial attachment starts from a durable provider baseline. Eitaa and Rubika
 retain a second-precision first-attachment boundary across reconnects. Message
 events older than that boundary are omitted before name enrichment and durable

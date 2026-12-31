@@ -207,12 +207,12 @@ func run(parent context.Context, cfg config.Settings) error {
 	}
 	eitaaFactory := func(d domains.Device) domains.Client {
 		native, err := eitaameow.New(eitaameow.Config{Endpoint: cfg.EitaaEndpoint, UploadEndpoint: cfg.EitaaUploadEndpoint, DownloadEndpoint: cfg.EitaaDownloadEndpoint, APIID: cfg.EitaaAPIID, APIHash: cfg.EitaaAPIHash, ConnectionID: d.ConnectionID, PollInterval: cfg.EitaaPollInterval, MaxMediaBytes: cfg.MaxMediaBytes,
-			OnRecovery: func(stage, action, code string, failures int, retry time.Duration) {
+			OnRecovery: func(r eitaameow.RecoveryReport) {
 				log := logrus.WithFields(logrus.Fields{
-					"provider": d.Provider, "connection_id": d.ConnectionID, "stage": stage,
-					"action": action, "code": code, "failures": failures, "retry_after_ms": retry.Milliseconds(),
+					"provider": d.Provider, "connection_id": d.ConnectionID, "stage": r.Stage,
+					"action": r.Action, "code": r.Code, "reason": r.Reason, "failures": r.Failures, "retry_after_ms": r.RetryAfter.Milliseconds(),
 				})
-				if code == "" {
+				if r.Code == "" {
 					log.Info("Eitaa recovery")
 				} else {
 					log.Warn("Eitaa recovery")

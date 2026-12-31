@@ -159,7 +159,7 @@ func (c *Client) pollChannelPage(ctx context.Context, id string, ref object, sin
 				if u.str("_") == "updateChannelTooLong" || u.str("_") == "updateChannel" {
 					event, err := c.projectChannelNotice(u, id, expected)
 					if err != nil {
-						return err
+						return syncError(err, "update:"+u.str("_"))
 					}
 					events = append(events, event)
 					continue
@@ -174,17 +174,17 @@ func (c *Client) pollChannelPage(ctx context.Context, id string, ref object, sin
 					}
 					event, err := c.projectMessage(asObject(u["message"]), kind)
 					if err != nil || peerWireID(event.Peer) != id || (event.Peer.Type != "channel" && !isSupergroup(event.Peer)) {
-						return protocolError()
+						return syncError(protocolError(), "update:"+u.str("_"))
 					}
 					if err = applyMessageUpdateRevision(&event, u); err != nil {
-						return err
+						return syncError(err, "revision:"+u.str("_"))
 					}
 					events = append(events, event)
 					continue
 				}
 				projected, handled, gap, err := c.projectStateUpdate(u, id)
 				if err != nil {
-					return err
+					return syncError(err, "update:"+u.str("_"))
 				}
 				if handled {
 					if len(events)+len(projected) > 1000 {
@@ -202,17 +202,20 @@ func (c *Client) pollChannelPage(ctx context.Context, id string, ref object, sin
 				events = append(events, domains.Event{Provider: domains.ProviderEitaa, ID: eventHash(scope + "|" + expected + "|" + string(encoded)), Type: "protocol.unsupported_update", Peer: c.normalizedPeer(domains.Peer{Type: "channel", ID: id}), Direction: "unknown", Time: time.Now().UTC(), Payload: payload})
 			}
 		default:
-			return protocolError()
+			return syncError(protocolError(), "response:"+response.str("_"))
 		}
-		if cp.PTS < before || len(events) > 1000 {
-			return protocolError()
+		if cp.PTS < before {
+			return syncError(protocolError(), "went_back:pts")
+		}
+		if len(events) > 1000 {
+			return syncError(protocolError(), "too_many_events")
 		}
 		if response["final"] != true && cp.PTS == before {
-			return protocolError()
+			return syncError(protocolError(), "no_progress")
 		}
 	}
 	if err := sink(ctx, domains.EventBatch{Events: events, Checkpoints: []domains.CheckpointTransition{{Scope: scope, Expected: expected, Next: channelCheckpointJSON(cp)}}}); err != nil {
-		return err
+		return syncError(err, "store")
 	}
 	c.mu.Lock()
 	if c.channelVisited == nil {

@@ -38,7 +38,7 @@ type Config struct {
 	MediaSource        domains.MediaSource
 	MaxMediaBytes      int64
 	PollPermit         func(context.Context) (func(), error)
-	OnRecovery         func(stage, action, code string, failures int, retry time.Duration)
+	OnRecovery         func(RecoveryReport)
 	SaveMediaReference func(context.Context, domains.Peer, string, domains.ProviderMedia) (bool, error)
 }
 type privateSession struct {
@@ -73,6 +73,7 @@ type Client struct {
 	channelCursor    string
 	channelGapReason string
 	channelMore      bool
+	renewalRejected  int // consecutive refused session checks, guarded by mu
 }
 
 func New(cfg Config) (*Client, error) {
@@ -260,7 +261,7 @@ func (c *Client) invokeProfile(ctx context.Context, method string, params object
 		if diag != nil {
 			diag.Reason = transportReason(err)
 		}
-		return nil, &domains.Error{Code: "PROVIDER_TRANSPORT_ERROR", Message: "Eitaa request did not complete", HTTP: 502, Ambiguous: mutating, Retryable: !mutating}
+		return nil, &domains.Error{Code: "PROVIDER_TRANSPORT_ERROR", Message: "Eitaa request did not complete", HTTP: 502, Ambiguous: mutating, Retryable: !mutating, Detail: transportReason(err)}
 	}
 	defer res.Body.Close()
 	if diag != nil {
@@ -268,7 +269,7 @@ func (c *Client) invokeProfile(ctx context.Context, method string, params object
 		diag.HTTPStatus = res.StatusCode
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, &domains.Error{Code: "PROVIDER_HTTP_ERROR", Message: "Eitaa returned an unsuccessful HTTP response", HTTP: 502, Ambiguous: mutating, Retryable: !mutating}
+		return nil, &domains.Error{Code: "PROVIDER_HTTP_ERROR", Message: "Eitaa returned an unsuccessful HTTP response", HTTP: 502, Ambiguous: mutating, Retryable: !mutating, Detail: "http_" + strconv.Itoa(res.StatusCode)}
 	}
 	if diag != nil {
 		diag.Stage = "read_response"
@@ -282,7 +283,7 @@ func (c *Client) invokeProfile(ctx context.Context, method string, params object
 	}
 	value, err := c.codec.decodeResponse(method, raw)
 	if err != nil {
-		return nil, &domains.Error{Code: "PROVIDER_PROTOCOL_ERROR", Message: "Eitaa response could not be decoded", HTTP: 502, Ambiguous: mutating}
+		return nil, &domains.Error{Code: "PROVIDER_PROTOCOL_ERROR", Message: "Eitaa response could not be decoded", HTTP: 502, Ambiguous: mutating, Detail: "decode"}
 	}
 	if ok, yes := value.(bool); yes {
 		return object{"acknowledged": ok}, nil
@@ -315,7 +316,7 @@ func (c *Client) invokeProfile(ctx context.Context, method string, params object
 			diag.Stage = "provider_error"
 			diag.Reason = obj.str("_") // exact constructors checked above
 		}
-		return nil, &domains.Error{Code: "SESSION_REFRESH_REQUIRED", Message: "Eitaa session requires renewal", HTTP: 503, Ambiguous: mutating}
+		return nil, &domains.Error{Code: "SESSION_REFRESH_REQUIRED", Message: "Eitaa session requires renewal", HTTP: 503, Ambiguous: mutating, Detail: obj.str("_")}
 	}
 	return obj, nil
 }
@@ -368,7 +369,7 @@ func rpcError(o object) *domains.Error {
 	case "CHAT_WRITE_FORBIDDEN", "CHAT_ADMIN_REQUIRED", "USER_BANNED_IN_CHANNEL":
 		code, status = "PROVIDER_FORBIDDEN", 403
 	}
-	e := &domains.Error{Code: code, Message: "Eitaa rejected the request", HTTP: status}
+	e := &domains.Error{Code: code, Message: "Eitaa rejected the request", HTTP: status, Detail: providerReason(o)}
 	if strings.HasPrefix(text, "FLOOD_WAIT_") {
 		n, err := strconv.ParseInt(strings.TrimPrefix(text, "FLOOD_WAIT_"), 10, 32)
 		if err == nil && n > 0 {

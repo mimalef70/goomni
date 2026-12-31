@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 const accountScope = "eitaa.account"
 const syncTimeout = 5 * time.Minute
+const renewalRejectionLimit = 3 // one check per minute after syncTimeout
 
 type checkpoint struct {
 	StartedAt   int64  `json:"started_at,omitempty"`
@@ -101,6 +103,57 @@ func recoveryErrorCode(err error) string {
 	return "RECOVERY_FAILED"
 }
 
+// RecoveryReport holds only fixed codes, reviewed schema names, counts and
+// durations. It never contains message content, identities or credentials.
+type RecoveryReport struct {
+	Stage, Action, Code, Reason string
+	Failures                    int
+	RetryAfter                  time.Duration
+}
+
+var providerReasonShape = regexp.MustCompile(`^[A-Z][A-Z_]{2,63}$`)
+
+// providerReason keeps the provider's numeric code and an enum-like error name.
+// Digits may carry an ID and free text may carry anything, so both are dropped.
+func providerReason(o object) string {
+	reason := "code_" + strconv.FormatInt(o.num("code"), 10)
+	if text := o.str("text"); providerReasonShape.MatchString(text) {
+		reason += ":" + text
+	}
+	return reason
+}
+
+// syncError labels where a response was rejected. An earlier label wins.
+func syncError(err error, label string) error {
+	var de *domains.Error
+	if !errors.As(err, &de) || de.Detail != "" {
+		return err
+	}
+	labeled := *de
+	labeled.Detail = label
+	return &labeled
+}
+
+func recoveryReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	var de *domains.Error
+	if !errors.As(err, &de) {
+		return "internal"
+	}
+	if de.Detail == "" {
+		return de.Code
+	}
+	return de.Code + ":" + de.Detail
+}
+
 // Connect requires the transactional extension: a sequence of single-event
 // callbacks cannot represent an atomic Eitaa difference page safely.
 func (c *Client) Connect(context.Context, *domains.Session, domains.Sink) error {
@@ -125,6 +178,8 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 	c.session = ps
 	c.channelCursor, c.channelGapReason, c.channelMore = "", "", false
 	c.channelVisited = make(map[string]bool)
+	c.renewalRejected = 0
+	c.status.RecoveryAction = ""
 	c.mu.Unlock()
 	c.setStatus("authenticated", "connecting", "recovering", "")
 	started := false
@@ -215,6 +270,7 @@ func (c *Client) ConnectBatch(ctx context.Context, s *domains.Session, sink doma
 					c.mu.Lock()
 					c.status.LastSuccessfulSyncAt = now.UTC()
 					c.status.RecoveryAction = ""
+					c.renewalRejected = 0
 					c.mu.Unlock()
 				}
 			}
@@ -243,16 +299,16 @@ func sharedPollFailure(err error) bool {
 	return errors.As(err, &de) && (de.Code == "RATE_LIMITED" || de.Code == "AUTH_REQUIRED" || de.Code == "SESSION_REFRESH_PENDING")
 }
 
-func (c *Client) reportRecovery(stage, action, code string, failures int, retry time.Duration) {
+func (c *Client) reportRecovery(stage, action, code string, err error, failures int, retry time.Duration) {
 	if c.cfg.OnRecovery != nil {
-		c.cfg.OnRecovery(stage, action, code, failures, retry)
+		c.cfg.OnRecovery(RecoveryReport{Stage: stage, Action: action, Code: code, Reason: recoveryReason(err), Failures: failures, RetryAfter: retry})
 	}
 }
 
 func (c *Client) recordPoll(stage string, err error, queue, other *pollRetry, checkAt *time.Time) bool {
 	if err == nil {
 		if queue.failures > 0 {
-			c.reportRecovery(stage, "resumed", "", queue.failures, 0)
+			c.reportRecovery(stage, "resumed", "", nil, queue.failures, 0)
 		}
 		*queue = pollRetry{}
 		return false
@@ -260,7 +316,7 @@ func (c *Client) recordPoll(stage string, err error, queue, other *pollRetry, ch
 	queue.failures++
 	queue.code = recoveryErrorCode(err)
 	if queue.code == "AUTH_REQUIRED" {
-		c.reportRecovery(stage, "login_required", queue.code, queue.failures, 0)
+		c.reportRecovery(stage, "login_required", queue.code, err, queue.failures, 0)
 		c.setStatus("auth_required", "disconnected", "degraded", queue.code)
 		return true
 	}
@@ -279,7 +335,7 @@ func (c *Client) recordPoll(stage string, err error, queue, other *pollRetry, ch
 			*checkAt = queue.after
 		}
 	}
-	c.reportRecovery(stage, "retry", queue.code, queue.failures, delay)
+	c.reportRecovery(stage, "retry", queue.code, err, queue.failures, delay)
 	return false
 }
 
@@ -310,6 +366,9 @@ func (c *Client) pollSchedule(cp checkpoint, account, channels pollRetry, checkA
 	if probing {
 		c.status.RecoveryAction = "retry_probe"
 	}
+	if c.renewalRejected >= renewalRejectionLimit {
+		c.status.RecoveryAction = "login_required"
+	}
 	if !account.after.IsZero() && !channels.after.IsZero() {
 		delay = min(time.Until(account.after), time.Until(channels.after))
 	}
@@ -320,10 +379,12 @@ func (c *Client) pollSchedule(cp checkpoint, account, channels pollRetry, checkA
 // worker. A transient lookup failure keeps the session and normal retries.
 func (c *Client) checkStalledSession(ctx context.Context, account string) bool {
 	c.mu.Lock()
-	c.status.RecoveryAction = "checking_session"
-	c.status.NextRetryAt = time.Time{}
+	if c.renewalRejected < renewalRejectionLimit {
+		c.status.RecoveryAction = "checking_session"
+		c.status.NextRetryAt = time.Time{}
+	}
 	c.mu.Unlock()
-	c.reportRecovery("users.getFullUser", "check_session", "", 0, 0)
+	c.reportRecovery("users.getFullUser", "check_session", "", nil, 0, 0)
 	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	profile, err := c.invoke(probe, "users.getFullUser", object{"id": object{"_": "inputUserSelf"}}, false, false)
@@ -334,19 +395,32 @@ func (c *Client) checkStalledSession(ctx context.Context, account string) bool {
 	id := strconv.FormatInt(self.num("id"), 10)
 	valid := err == nil && profile.str("_") == "userFull" && self.str("_") == "user" && ValidateUserID(id)
 	if valid && id == account {
-		c.reportRecovery("users.getFullUser", "reconnect", "", 0, 0)
+		c.reportRecovery("users.getFullUser", "reconnect", "", nil, 0, 0)
 		c.setStatus("authenticated", "disconnected", "degraded", "RECOVERY_FAILED")
 		return true
 	}
 	if valid || recoveryErrorCode(err) == "AUTH_REQUIRED" {
-		c.reportRecovery("users.getFullUser", "login_required", "AUTH_REQUIRED", 0, 0)
+		c.reportRecovery("users.getFullUser", "login_required", "AUTH_REQUIRED", err, 0, 0)
 		c.setStatus("auth_required", "disconnected", "degraded", "AUTH_REQUIRED")
 		return true
 	}
+	var de *domains.Error
+	rejected := errors.As(err, &de) && (de.Code == "SESSION_RENEWAL_REJECTED" || de.Code == "SESSION_REFRESH_REQUIRED")
+	action := "retry_probe"
 	c.mu.Lock()
-	c.status.RecoveryAction = "retry_probe"
+	if rejected {
+		c.renewalRejected++
+	} else if c.renewalRejected < renewalRejectionLimit {
+		c.renewalRejected = 0
+	}
+	// Ask for sign-in, but keep the stored session and keep polling. If the
+	// provider accepts the session again, the next page clears this request.
+	if c.renewalRejected >= renewalRejectionLimit {
+		action = "login_required"
+	}
+	c.status.RecoveryAction = action
 	c.mu.Unlock()
-	c.reportRecovery("users.getFullUser", "retry_probe", recoveryErrorCode(err), 0, time.Minute)
+	c.reportRecovery("users.getFullUser", action, recoveryErrorCode(err), err, 0, time.Minute)
 	return false
 }
 
@@ -390,7 +464,7 @@ func (c *Client) pollPage(ctx context.Context, expected string, cp checkpoint, s
 		}
 		next, err = stateCheckpoint(state, cp.Account, cp.Gap)
 		if err != nil {
-			return cp, err
+			return cp, syncError(err, "state")
 		}
 		next.StartedAt = cp.StartedAt
 		next.GapReason, next.Unsupported, next.More = cp.GapReason, cp.Unsupported, o.str("_") == "updates.differenceSlice"
@@ -403,7 +477,7 @@ func (c *Client) pollPage(ctx context.Context, expected string, cp checkpoint, s
 		for _, m := range asObjects(o["new_messages"]) {
 			event, e := c.projectMessage(m, "message")
 			if e != nil {
-				return cp, e
+				return cp, syncError(e, "message:"+m.str("_"))
 			}
 			events = append(events, event)
 		}
@@ -415,7 +489,7 @@ func (c *Client) pollPage(ctx context.Context, expected string, cp checkpoint, s
 				// it does not prove that account messages have been lost.
 				event, e := c.projectChannelNotice(update, "", expected)
 				if e != nil {
-					return cp, e
+					return cp, syncError(e, "update:"+name)
 				}
 				events = append(events, event)
 			case "updateNewMessage", "updateNewChannelMessage", "updateEditMessage", "updateEditChannelMessage":
@@ -425,21 +499,21 @@ func (c *Client) pollPage(ctx context.Context, expected string, cp checkpoint, s
 				}
 				event, e := c.projectMessage(asObject(update["message"]), kind)
 				if e != nil {
-					return cp, e
+					return cp, syncError(e, "update:"+name)
 				}
 				if e = applyMessageUpdateRevision(&event, update); e != nil {
-					return cp, e
+					return cp, syncError(e, "revision:"+name)
 				}
 				events = append(events, event)
 			case "updateMessageID": // No proof is emitted until provider acceptance semantics are live-reviewed.
 			default:
 				projected, handled, gap, e := c.projectStateUpdate(update, "")
 				if e != nil {
-					return cp, e
+					return cp, syncError(e, "update:"+name)
 				}
 				if handled {
 					if len(events)+len(projected) > 1000 {
-						return cp, protocolError()
+						return cp, syncError(protocolError(), "too_many_events")
 					}
 					events = append(events, projected...)
 					if gap {
@@ -465,20 +539,28 @@ func (c *Client) pollPage(ctx context.Context, expected string, cp checkpoint, s
 		payload := json.RawMessage(`{"phase":"gap_detected","reason":"difference_too_long"}`)
 		events = append(events, domains.Event{Provider: domains.ProviderEitaa, ID: eventHash(cp.Account + "|gap|" + expected), Type: "connection.recovery", Direction: "unknown", Time: time.Unix(cp.Date, 0).UTC(), Payload: payload})
 	default:
-		return cp, protocolError()
+		return cp, syncError(protocolError(), "response:"+o.str("_"))
 	}
-	if next.PTS < cp.PTS || next.QTS < cp.QTS || next.Date < cp.Date || next.Seq < cp.Seq || len(events) > 1000 {
-		return cp, protocolError()
+	if len(events) > 1000 {
+		return cp, syncError(protocolError(), "too_many_events")
+	}
+	for _, field := range []struct {
+		name      string
+		now, then int64
+	}{{"pts", next.PTS, cp.PTS}, {"qts", next.QTS, cp.QTS}, {"date", next.Date, cp.Date}, {"seq", next.Seq, cp.Seq}} {
+		if field.now < field.then {
+			return cp, syncError(protocolError(), "went_back:"+field.name)
+		}
 	}
 	nextJSON := checkpointJSON(next)
 	if nextJSON == expected && len(events) == 0 {
 		return cp, nil
 	}
 	if o.str("_") == "updates.differenceSlice" && next.PTS == cp.PTS && next.QTS == cp.QTS && next.Date == cp.Date && next.Seq == cp.Seq {
-		return cp, protocolError()
+		return cp, syncError(protocolError(), "no_progress")
 	}
 	if err = sink(ctx, domains.EventBatch{Events: events, Checkpoints: []domains.CheckpointTransition{{Scope: accountScope, Expected: expected, Next: nextJSON}}}); err != nil {
-		return cp, err
+		return cp, syncError(err, "store")
 	}
 	return next, nil
 }

@@ -30,6 +30,11 @@ func (e *clientEntry) adminSnapshot(now time.Time) (domains.ConnectionStatus, *d
 	} else {
 		challenge = nil
 	}
+	// The provider keeps refusing this session. It stays stored in case the
+	// provider accepts it again, but callers must see that sign-in is needed.
+	if status.Auth == "authenticated" && status.RecoveryAction == "login_required" {
+		status.Auth = "auth_required"
+	}
 	switch {
 	case status.Auth == "auth_required" || challenge != nil:
 		status.RecoveryAction, status.NextRetryAt = "", time.Time{}
