@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.5.2 — 2027-01-01
+
+Fixes Bale file downloads and Eitaa accounts whose messages were stuck behind one
+invalid read receipt. The storage schema is unchanged. Accounts that were stuck
+receive their waiting messages after the upgrade, which can include old ones.
 
 - Bale files are accepted from any `ble.ir` subdomain over HTTPS. Hosts such as
   `file-cdn7.ble.ir` were rejected before, so those files failed.
