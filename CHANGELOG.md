@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.5.1 — 2026-12-31
+
+Eitaa accounts recover from refused sessions and full contact caches, old uploads
+are deleted automatically, and metrics no longer slow down message handling. The
+storage schema is unchanged from 2.5.0.
 
 - **Upgrading deletes old uploads by default.** Files uploaded for sending are removed
   3 days after upload, once no pending or uncertain send and no active or paused
