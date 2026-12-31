@@ -390,6 +390,11 @@ func TestOptionalSoak(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	totals, err := store.HistoryTotals(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finalStats["webhook_delivered"] = totals["webhook_delivered"]
 	receiveMu.Lock()
 	defer receiveMu.Unlock()
 	var durableUnique int64

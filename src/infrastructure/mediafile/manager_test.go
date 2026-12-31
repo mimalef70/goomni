@@ -308,3 +308,53 @@ func mediaCrashChild(t *testing.T, phase, base string) {
 	}
 	os.Exit(91)
 }
+
+func TestExpireSurvivesFailureBeforeAndAfterCommit(t *testing.T) {
+	ctx := context.Background()
+	registered := true
+	var lookupErr error
+	m, err := Open(t.TempDir(), func(context.Context, string, string, string, string) (bool, error) { return registered, lookupErr })
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	u, err := m.Begin(ctx, uuid.NewString())
+	require.NoError(t, err)
+	_, err = u.File.WriteString("synthetic-media")
+	require.NoError(t, err)
+	require.NoError(t, u.Publish())
+	u.Release()
+	final := filepath.Join(m.root, u.RelativePath())
+	expire := func(path string, unregister func(context.Context) error) error {
+		return m.Expire(ctx, u.v.ConnectionID, u.ID(), path, unregister)
+	}
+
+	refused := errors.New("still needed")
+	require.ErrorIs(t, expire(u.RelativePath(), func(context.Context) error { return refused }), refused)
+	require.FileExists(t, final)
+	require.NoDirExists(t, u.dir)
+	require.Error(t, expire("../outside", func(context.Context) error { t.Fatal("must not unregister"); return nil }))
+
+	// The row is gone but cleanup could not verify it, as after a crash.
+	require.NoError(t, expire(u.RelativePath(), func(context.Context) error {
+		registered, lookupErr = false, errors.New("synthetic database unavailable")
+		return nil
+	}))
+	require.FileExists(t, final)
+	require.DirExists(t, u.dir)
+	lookupErr = nil
+	require.NoError(t, m.Sweep(ctx, 256))
+	require.NoFileExists(t, final)
+	require.NoDirExists(t, u.dir)
+}
+
+func TestExpireNeverFollowsSymlinks(t *testing.T) {
+	m, err := Open(t.TempDir(), func(context.Context, string, string, string, string) (bool, error) { return true, nil })
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	conn, id := uuid.NewString(), uuid.NewString()
+	outside := filepath.Join(t.TempDir(), "outside")
+	require.NoError(t, os.WriteFile(outside, []byte("private"), 0600))
+	require.NoError(t, os.Mkdir(filepath.Join(m.root, conn), 0700))
+	require.NoError(t, os.Symlink(outside, filepath.Join(m.root, conn, id)))
+	require.Error(t, m.Expire(context.Background(), conn, id, conn+"/"+id, func(context.Context) error { t.Fatal("must not unregister"); return nil }))
+	require.FileExists(t, outside)
+}

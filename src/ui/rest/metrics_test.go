@@ -37,6 +37,7 @@ func TestMetricsKeepsCachedSnapshotWhenStorageFails(t *testing.T) {
 	scanner := &mediaScanner{}
 	defer scanner.close()
 	s.sampleMetrics(context.Background(), scanner)
+	s.sampleHistory(context.Background())
 	stamp := s.metricSnapshot().queueAt
 	require.False(t, stamp.IsZero())
 	require.NoError(t, s.testStore().Close())
@@ -58,6 +59,9 @@ func TestMetricsKeepsCachedSnapshotWhenStorageFails(t *testing.T) {
 	require.NoError(t, err)
 	body := string(raw)
 	require.Contains(t, body, "goomni_devices 1")
+	require.Contains(t, body, "goomni_events 0")
+	require.Contains(t, body, "goomni_webhook_delivered 0")
+	require.Contains(t, body, `goomni_metrics_snapshot_stale{component="history"} 0`)
 	require.Contains(t, body, `goomni_metrics_snapshot_stale{component="queue"} 1`)
 	require.Contains(t, body, `goomni_metrics_snapshot_stale{component="disk"} 1`)
 	require.Contains(t, body, `goomni_metrics_snapshot_stale{component="media_disk"} 0`)

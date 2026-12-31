@@ -118,8 +118,11 @@ func TestDeliveryStatisticsExposePausedAndTerminalWork(t *testing.T) {
 	}
 	stats, err := s.Stats(ctx)
 	require.NoError(t, err)
-	for _, metric := range []string{"webhook_delivered", "webhook_paused", "webhook_cancelled"} {
+	for _, metric := range []string{"webhook_paused", "webhook_cancelled"} {
 		require.Equal(t, int64(1), stats[metric], metric)
 	}
 	require.Zero(t, stats["webhook_pending"])
+	totals, err := s.HistoryTotals(ctx)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int64{"events": 1, "webhook_delivered": 1}, totals)
 }

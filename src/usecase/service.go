@@ -195,9 +195,10 @@ func (s *serviceRuntime) Start(ctx context.Context) error {
 		s.wg.Add(1)
 		go s.webhookLoop()
 	}
-	s.wg.Add(2)
+	s.wg.Add(3)
 	go s.scheduleLoop()
 	go s.reconnectLoop()
+	go s.accountEventLoop()
 	return nil
 }
 

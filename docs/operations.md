@@ -58,6 +58,7 @@ command-line arguments, logs and public issues.
 | `APP_DELIVERY_RETENTION_DAYS` | `--delivery-retention-days` | `3` | Delete delivered webhook records after 1–3650 days; `0` keeps them |
 | `APP_EVENT_RETENTION_DAYS` | `--event-retention-days` | `30` | Delete stored events after 1–3650 days, once no delivery needs them; `0` keeps them |
 | `APP_UNSUBSCRIBED_EVENT_RETENTION_DAYS` | `--unsubscribed-event-retention-days` | `7` | Delete event types the device webhook does not select after 1–3650 days; `0` applies only the event retention |
+| `APP_MEDIA_RETENTION_DAYS` | `--media-retention-days` | `3` | Delete files uploaded for sending after 1–3650 days, once no unfinished send or schedule needs them; `0` keeps them |
 | `APP_MAX_MEDIA_BYTES` | `--max-media-bytes` | `67108864` (64 MiB) | Per-file bytes, 1–1073741824 |
 
 `init` sets `APP_MASTER_KEY_FILE=master.key`. A configured key file takes
@@ -554,15 +555,20 @@ Events and delivered webhooks each keep a full JSON body, so GoOmni deletes old 
 by default: delivered webhooks after 3 days, events after 30 days and event types the
 device webhook does not select after 7 days. Change the three `APP_*_RETENTION_DAYS`
 settings to keep them longer, or set them to `0` to keep that history forever.
-Registered uploads, operations, schedules and idempotency records have no TTL, so
-disk use still needs monitoring. A separate cleaner removes only proven
-application-owned temporary uploads.
+Files uploaded for sending are deleted 3 days after upload; change this with
+`APP_MEDIA_RETENTION_DAYS`. Operations, schedules and idempotency records have no
+TTL, so disk use still needs monitoring.
 
 Retention runs at startup and then hourly, in small transactions with pauses, so
 the first pass over a large backlog can take hours. It logs `Expired history
 removed` with the counts, or `HISTORY_RETENTION_DEFERRED` when a pass fails and
 will be retried. Things to know:
 
+- An upload stays while a queued, sending or `unknown` send or an active or paused
+  schedule needs it. After deletion its `media_id` cannot start a new send; upload the
+  file again. Repeating a finished request with its idempotency key still returns the
+  original result. This pass logs `Expired uploads removed` or
+  `MEDIA_RETENTION_DEFERRED`. Media received from a messenger is not stored here.
 - Deleted deliveries can no longer be replayed, and deleted events disappear from
   event lists, search and conversation counts. This cannot be undone.
 - Queued, retrying, failed, paused and cancelled deliveries stay, together with
@@ -581,9 +587,10 @@ will be retried. Things to know:
 | Checkpoints | Retained with account-scoped history. |
 | Webhook deliveries | Delivered records are deleted after `APP_DELIVERY_RETENTION_DAYS`. Failed, paused, cancelled and pending records always remain. |
 | Sends and schedules | Results, unknown outcomes and idempotency records remain. Removing them can allow an old key to send again. |
-| Media and provider references | Retained; unresolved operations and schedules may still require them. |
+| Uploaded files | Deleted after `APP_MEDIA_RETENTION_DAYS` unless unfinished work needs them, including files of deleted devices. |
+| Provider media references | Retained, so received media can still be downloaded. |
 | Sessions | Local logout or device deletion removes the encrypted session. |
-| Deleted devices | Tombstoned; historical messages, files and audit rows remain under the old immutable connection ID. Deletion is not data erasure. |
+| Deleted devices | Tombstoned; historical messages and audit rows remain under the old immutable connection ID. Deletion is not data erasure. |
 
 Choose a disk budget and alert on growth/free space, leaving room for SQLite WAL,
 backups and concurrent media transfers. Bounded worker queues do not bound retained
@@ -626,7 +633,9 @@ must not be interpreted as proven live deployment capacity.
 `/metrics` reads cached queue/disk/media snapshots. The background sampler runs
 once every five seconds; media traversal is incremental and bounded. Inspect
 `goomni_metrics_snapshot_timestamp_seconds` and
-`goomni_metrics_snapshot_stale` before using cached values. Last successful
+`goomni_metrics_snapshot_stale` before using cached values. `goomni_events` and
+`goomni_webhook_delivered` count all retained history, so they appear after the first
+count and then update hourly (component `history`). Last successful
 samples remain available during storage failures; `/ready` returns 503.
 Metrics include SQLite pool waits, transaction/commit/persistence latency,
 reviewed SQLite error categories, busy workers, reconnect attempts, queue ages,

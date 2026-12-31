@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Upgrading deletes old uploads by default.** Files uploaded for sending are removed
+  3 days after upload, once no pending or uncertain send and no active or paused
+  schedule needs them. Change this with `APP_MEDIA_RETENTION_DAYS`; `0` keeps them.
+- Metrics no longer count the whole event and webhook history every five seconds.
+  `goomni_events` and `goomni_webhook_delivered` update hourly, and statistics use
+  their own read-only connection, so they never hold up messages.
+- Webhooks can report account connection changes for Bale, Eitaa and Rubika:
+  `device.connected`, `device.disconnected` (after one minute offline) and
+  `device.logged_out` (sign-in required). The current state is also sent once after
+  every start. Webhooks with an explicit `webhook_events` list must add these names;
+  webhooks without a list receive them automatically.
 - When Eitaa keeps refusing to renew a session, device status now reports
   `auth_required` instead of `authenticated`, and new sends fail with
   `AUTH_REQUIRED`. The stored session is kept and polling continues, so the status

@@ -27,8 +27,8 @@ type intent struct {
 	MediaID      string `json:"media_id"`
 }
 
-// Manager owns only private staging intents. It never expires registered media
-// or infers ownership of an unregistered final file from its UUID-shaped name.
+// Manager owns only private staging intents. It removes registered media only
+// when its owner asks through Expire, and never infers ownership of an unregistered final file from its UUID-shaped name.
 type Manager struct {
 	root   string
 	lookup Lookup
@@ -153,8 +153,17 @@ func (m *Manager) begin(u *Upload) error {
 	if err := os.Mkdir(u.dir, 0700); err != nil {
 		return errors.New("media intent cannot be created")
 	}
-	body, _ := json.Marshal(u.v)
-	f, err := os.OpenFile(filepath.Join(u.dir, "intent.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err := writeIntent(u.dir, u.v); err != nil {
+		return err
+	}
+	var err error
+	u.File, err = os.OpenFile(filepath.Join(u.dir, "data"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	return err
+}
+
+func writeIntent(dir string, v intent) error {
+	body, _ := json.Marshal(v)
+	f, err := os.OpenFile(filepath.Join(dir, "intent.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -169,13 +178,70 @@ func (m *Manager) begin(u *Upload) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = syncDirectory(u.dir); err != nil {
+	if err = syncDirectory(dir); err != nil {
 		return err
 	}
-	if err = syncDirectory(filepath.Dir(u.dir)); err != nil {
+	return syncDirectory(filepath.Dir(dir))
+}
+
+// Expire deletes one registered file. It first restores the staging proof of an
+// upload, so a crash or an uncertain commit at any point leaves the file either
+// registered and intact, or unregistered and removable by the next Sweep.
+// unregister must fail when the file is still needed.
+func (m *Manager) Expire(ctx context.Context, conn, id, path string, unregister func(context.Context) error) error {
+	if !validID(conn) || !validID(id) {
+		return errors.New("media identity is not managed")
+	}
+	rel := filepath.Join(conn, id)
+	final := filepath.Join(m.root, rel)
+	if clean := filepath.Clean(filepath.FromSlash(path)); clean != rel && clean != final {
+		return errors.New("media path is not managed")
+	}
+	// Uploads and sweeps clean staging under the same lock.
+	m.scanMu.Lock()
+	defer m.scanMu.Unlock()
+	m.mu.Lock()
+	unavailable := m.closed || m.active[id]
+	m.mu.Unlock()
+	if unavailable {
+		return errors.New("media file is not available for removal")
+	}
+	if err := m.cleanup(ctx, id); err != nil {
 		return err
 	}
-	u.File, err = os.OpenFile(filepath.Join(u.dir, "data"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	parent, err := os.Lstat(filepath.Dir(final))
+	if errors.Is(err, os.ErrNotExist) {
+		return unregister(ctx)
+	}
+	if err != nil || !parent.IsDir() {
+		return errors.New("unsafe media connection directory")
+	}
+	exists, err := regularOrAbsent(final)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return unregister(ctx)
+	}
+	dir := filepath.Join(m.root, stagingName, id)
+	if err = os.Mkdir(dir, 0700); err != nil {
+		return errors.New("media intent cannot be created")
+	}
+	if err = writeIntent(dir, intent{ConnectionID: conn, MediaID: id}); err == nil {
+		err = os.Link(final, filepath.Join(dir, "data"))
+	}
+	if err == nil {
+		err = syncDirectory(dir)
+	}
+	if err == nil {
+		err = unregister(ctx)
+	}
+	// Shutdown must not leave the file to the next start when it can finish now.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if cleanupErr := m.cleanup(cleanupCtx, id); cleanupErr != nil {
+		m.diagnostic()
+	}
 	return err
 }
 

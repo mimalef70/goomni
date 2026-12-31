@@ -409,6 +409,24 @@ label `timestamp_source: "observed"`; the envelope time is observation time.
 Rubika does not currently advertise incoming read-receipt projection. Do not
 apply Bale timestamp fields or Eitaa watermark fields to Rubika events.
 
+## Account connection events
+
+GoOmni creates these events itself, for every provider and only for accounts that
+have been paired. They have an empty `peer` and `direction: "unknown"`, so a webhook
+filter that selects peers, senders or other directions excludes them.
+
+| Event | When | Payload |
+| --- | --- | --- |
+| `device.connected` | The account is signed in and connected. | `{}` |
+| `device.disconnected` | The account has been offline for one minute. Shorter interruptions are not reported. | `reason: "connection_lost"`, `auto_reconnect`, optional `last_error` |
+| `device.logged_out` | The provider refused or revoked the session, or the account was logged out through GoOmni. | `reason: "login_required"`, `auto_reconnect: false`, optional `last_error` |
+
+`timestamp` is when GoOmni first saw the state. An event is sent only when the
+state changes, plus **once per account after every GoOmni start**; treat a repeated
+state as confirmation, not a new incident. Nothing is sent while a sign-in is
+waiting for a code or password. A webhook with a nonempty `webhook_events` list
+must include these names. Device status remains the authority for current state.
+
 ## Retries, changes and replay
 
 Each delivery has a 10-second request timeout and a normal budget of eight attempts,

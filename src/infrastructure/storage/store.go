@@ -25,6 +25,7 @@ import (
 
 type Store struct {
 	db              *sql.DB
+	statsDB         *sql.DB // read-only; WAL readers never wait for or block db
 	providers       *domains.ProviderRegistry
 	aead            cipher.AEAD
 	lock            *os.File
@@ -186,6 +187,13 @@ func Open(path string, key []byte, providers *domains.ProviderRegistry) (s *Stor
 	if _, err = db.ExecContext(ctx, `UPDATE deliveries SET state='retry',next_at=? WHERE state='delivering'`, now()); err != nil {
 		return nil, err
 	}
+	statsURI := (&url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro"}).String()
+	if s.statsDB, err = sql.Open(sqlite.DriverName, sqlite.FormatChatStorageURI(statsURI, false, false)); err != nil {
+		return nil, err
+	}
+	// One long history count must not delay the frequent queue samples.
+	s.statsDB.SetMaxOpenConns(2)
+	s.statsDB.SetMaxIdleConns(1)
 	return s, nil
 }
 func (s *Store) Close() error {
@@ -214,7 +222,7 @@ func (s *Store) closeWithContext(ctx context.Context) error {
 	// Stop admission while the lease is held, then return it to the closed pool.
 	// This synchronously retires the underlying SQLite connection before another
 	// owner can acquire the flock, including an immediate in-process reopen.
-	dbErr := s.db.Close()
+	dbErr := errors.Join(s.statsDB.Close(), s.db.Close())
 	err = errors.Join(dbErr, conn.Close())
 	if err != nil {
 		return err

@@ -19,6 +19,7 @@ const (
 	DefaultDeliveryRetentionDays          = 3
 	DefaultEventRetentionDays             = 30
 	DefaultUnsubscribedEventRetentionDays = 7
+	DefaultMediaRetentionDays             = 3
 )
 
 type Settings struct {
@@ -42,7 +43,7 @@ type Settings struct {
 	WebhookMergeGlobal                                                                            bool
 	MaxMediaBytes                                                                                 int64
 	SendWait                                                                                      time.Duration
-	DeliveryRetention, EventRetention, UnsubscribedEventRetention                                 time.Duration
+	DeliveryRetention, EventRetention, UnsubscribedEventRetention, MediaRetention                 time.Duration
 	SendWorkers, WebhookWorkers, ReconnectWorkers, MediaWorkers, QueueLimit, ConnectionQueueLimit int
 }
 
@@ -97,7 +98,7 @@ func Load(v *viper.Viper) (Settings, error) {
 		value    *time.Duration
 		fallback int
 	}{
-		{"delivery-retention-days", &s.DeliveryRetention, DefaultDeliveryRetentionDays}, {"event-retention-days", &s.EventRetention, DefaultEventRetentionDays}, {"unsubscribed-event-retention-days", &s.UnsubscribedEventRetention, DefaultUnsubscribedEventRetentionDays},
+		{"delivery-retention-days", &s.DeliveryRetention, DefaultDeliveryRetentionDays}, {"event-retention-days", &s.EventRetention, DefaultEventRetentionDays}, {"unsubscribed-event-retention-days", &s.UnsubscribedEventRetention, DefaultUnsubscribedEventRetentionDays}, {"media-retention-days", &s.MediaRetention, DefaultMediaRetentionDays},
 	} {
 		days := option.fallback
 		if v.IsSet(option.name) {

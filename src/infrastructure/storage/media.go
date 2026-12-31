@@ -3,8 +3,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -102,48 +100,8 @@ func (s *Store) DeleteMedia(ctx context.Context, conn, id string) error {
 		return e
 	}
 	// Outstanding sends and active/paused schedules pin their media until done.
-	rows, e := tx.QueryContext(ctx, `SELECT request FROM operations WHERE connection_id=? AND state IN ('queued','sending','unknown') UNION ALL SELECT request FROM schedules WHERE connection_id=? AND state IN ('active','paused')`, conn, conn)
-	if e != nil {
+	if e = deleteMediaTx(ctx, tx, conn, id); e != nil {
 		return e
-	}
-	for rows.Next() {
-		var body string
-		if e = rows.Scan(&body); e != nil {
-			rows.Close()
-			return e
-		}
-		var request domains.SendRequest
-		if e = json.Unmarshal([]byte(body), &request); e != nil {
-			rows.Close()
-			return errors.New("stored media references cannot be decoded")
-		}
-		ids, err := domains.ReferencedMediaIDs(request)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		for _, referenced := range ids {
-			if referenced == id {
-				rows.Close()
-				return domains.E("MEDIA_IN_USE", "media is referenced by pending work", 409)
-			}
-		}
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return e
-	}
-	r, e := tx.ExecContext(ctx, `DELETE FROM media WHERE connection_id=? AND id=?`, conn, id)
-	if e != nil {
-		return e
-	}
-	n, e := r.RowsAffected()
-	if e != nil {
-		return e
-	}
-	if n == 0 {
-		return notFound()
 	}
 	return tx.Commit()
 }

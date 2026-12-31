@@ -93987,7 +93987,7 @@ components:
         event:
           type: string
           description: 'Examples: message, message.edited, message.deleted, message.accepted, connection.recovery,
-            protocol.unsupported_update.'
+            protocol.unsupported_update, device.connected, device.disconnected, device.logged_out.'
         device_id:
           type: string
           description: Provider account ID; unlike Operation.device_id, this is not the local alias.

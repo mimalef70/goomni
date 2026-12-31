@@ -19,12 +19,17 @@ import (
 const metricsInterval = 5 * time.Second
 const metricsMaxAge = 15 * time.Second
 
+// Counting retained history visits millions of rows, and its size changes slowly.
+const historyInterval = time.Hour
+const historyMaxAge = 2*historyInterval + historyTimeout
+const historyTimeout = 5 * time.Minute
+
 type metricsSnapshot struct {
-	queue                                                                map[string]int64
-	disk                                                                 domains.DiskMetrics
-	mediaBytes, mediaFreeBytes                                           int64
-	queueAt, diskAt, mediaAt, mediaDiskAt                                time.Time
-	queueFailed, diskFailed, mediaFailed, mediaDiskFailed, mediaScanning bool
+	queue, history                                                                      map[string]int64
+	disk                                                                                domains.DiskMetrics
+	mediaBytes, mediaFreeBytes                                                          int64
+	queueAt, historyAt, diskAt, mediaAt, mediaDiskAt                                    time.Time
+	queueFailed, historyFailed, diskFailed, mediaFailed, mediaDiskFailed, mediaScanning bool
 }
 
 type serverMetrics struct {
@@ -40,6 +45,18 @@ type serverMetrics struct {
 func (s *Server) StartMetrics(ctx context.Context) {
 	s.operational.once.Do(func() {
 		go func() {
+			ticker := time.NewTicker(historyInterval)
+			defer ticker.Stop()
+			for ctx.Err() == nil {
+				s.sampleHistory(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+		go func() {
 			scan := &mediaScanner{}
 			defer scan.close()
 			ticker := time.NewTicker(metricsInterval)
@@ -54,6 +71,20 @@ func (s *Server) StartMetrics(ctx context.Context) {
 			}
 		}()
 	})
+}
+
+func (s *Server) sampleHistory(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, historyTimeout)
+	defer cancel()
+	totals, err := s.store.HistoryTotals(ctx)
+	s.operational.mu.Lock()
+	defer s.operational.mu.Unlock()
+	v := &s.operational.snapshot
+	if v.historyFailed = err != nil; v.historyFailed {
+		s.operational.sampleFailures.Add(1)
+		return
+	}
+	v.history, v.historyAt = totals, time.Now().UTC()
 }
 
 func (s *Server) sampleMetrics(ctx context.Context, scan *mediaScanner) {
@@ -138,19 +169,22 @@ func sortedKeys[V any](m map[string]V) []string {
 func (s *Server) metrics(c fiber.Ctx) error {
 	var b strings.Builder
 	v := s.metricSnapshot()
-	for _, k := range sortedKeys(v.queue) {
-		metric(&b, k, "gauge", v.queue[k])
+	for _, values := range []map[string]int64{v.queue, v.history} {
+		for _, k := range sortedKeys(values) {
+			metric(&b, k, "gauge", values[k])
+		}
 	}
 	for _, item := range []struct {
 		name   string
 		at     time.Time
 		failed bool
-	}{{"queue", v.queueAt, v.queueFailed}, {"disk", v.diskAt, v.diskFailed}, {"media", v.mediaAt, v.mediaFailed}, {"media_disk", v.mediaDiskAt, v.mediaDiskFailed}} {
+		maxAge time.Duration
+	}{{"queue", v.queueAt, v.queueFailed, metricsMaxAge}, {"history", v.historyAt, v.historyFailed, historyMaxAge}, {"disk", v.diskAt, v.diskFailed, metricsMaxAge}, {"media", v.mediaAt, v.mediaFailed, metricsMaxAge}, {"media_disk", v.mediaDiskAt, v.mediaDiskFailed, metricsMaxAge}} {
 		stamp, stale := int64(0), 0
 		if !item.at.IsZero() {
 			stamp = item.at.Unix()
 		}
-		if item.at.IsZero() || item.failed || time.Since(item.at) > metricsMaxAge {
+		if item.at.IsZero() || item.failed || time.Since(item.at) > item.maxAge {
 			stale = 1
 		}
 		fmt.Fprintf(&b, "goomni_metrics_snapshot_timestamp_seconds{component=%q} %d\ngoomni_metrics_snapshot_stale{component=%q} %d\n", item.name, stamp, item.name, stale)

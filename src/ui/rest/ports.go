@@ -10,6 +10,7 @@ import (
 type OperationalStore interface {
 	Ping(context.Context) error
 	Stats(context.Context) (map[string]int64, error)
+	HistoryTotals(context.Context) (map[string]int64, error)
 	DiskMetrics() (domains.DiskMetrics, error)
 	OperationalMetrics() domains.StorageMetrics
 }

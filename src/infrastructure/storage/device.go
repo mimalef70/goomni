@@ -329,6 +329,8 @@ func (s *Store) Checkpoint(ctx context.Context, conn string) (string, error) {
 }
 
 // Stats contains low-cardinality operational counters, never account identifiers.
+// It runs every few seconds, so it leaves the size of retained history to
+// HistoryTotals.
 func (s *Store) Stats(ctx context.Context) (map[string]int64, error) {
 	result := map[string]int64{}
 	for _, item := range []struct{ name, query string }{
@@ -342,17 +344,15 @@ func (s *Store) Stats(ctx context.Context) (map[string]int64, error) {
 		{"webhook_failed", `SELECT COUNT(*) FROM deliveries WHERE state='failed'`},
 		{"webhook_paused", `SELECT COUNT(*) FROM deliveries WHERE state='paused'`},
 		{"webhook_cancelled", `SELECT COUNT(*) FROM deliveries WHERE state='cancelled'`},
-		{"webhook_delivered", `SELECT COUNT(*) FROM deliveries WHERE state='delivered'`},
-		{"events", `SELECT COUNT(*) FROM events`},
 	} {
 		var n int64
-		if e := s.db.QueryRowContext(ctx, item.query).Scan(&n); e != nil {
+		if e := s.statsDB.QueryRowContext(ctx, item.query).Scan(&n); e != nil {
 			return nil, fmt.Errorf("read storage statistics: %w", e)
 		}
 		result[item.name] = n
 	}
 	var oldest sql.NullInt64
-	if e := s.db.QueryRowContext(ctx, `SELECT MIN(created_at) FROM deliveries WHERE state IN ('queued','retry','delivering')`).Scan(&oldest); e != nil {
+	if e := s.statsDB.QueryRowContext(ctx, `SELECT MIN(created_at) FROM deliveries WHERE state IN ('queued','retry','delivering')`).Scan(&oldest); e != nil {
 		return nil, e
 	}
 	if oldest.Valid {
@@ -364,7 +364,7 @@ func (s *Store) Stats(ctx context.Context) (map[string]int64, error) {
 	} else {
 		result["webhook_oldest_pending_age_seconds"] = 0
 	}
-	if e := s.db.QueryRowContext(ctx, `SELECT MIN(created_at) FROM operations WHERE state IN ('queued','sending')`).Scan(&oldest); e != nil {
+	if e := s.statsDB.QueryRowContext(ctx, `SELECT MIN(created_at) FROM operations WHERE state IN ('queued','sending')`).Scan(&oldest); e != nil {
 		return nil, e
 	}
 	if oldest.Valid {
@@ -375,6 +375,23 @@ func (s *Store) Stats(ctx context.Context) (map[string]int64, error) {
 		result["outbox_oldest_pending_age_seconds"] = age
 	} else {
 		result["outbox_oldest_pending_age_seconds"] = 0
+	}
+	return result, nil
+}
+
+// HistoryTotals counts all retained events and delivered webhooks. SQLite has to
+// visit every index entry, so callers must run it rarely.
+func (s *Store) HistoryTotals(ctx context.Context) (map[string]int64, error) {
+	result := map[string]int64{}
+	for name, query := range map[string]string{
+		"events":            `SELECT COUNT(*) FROM events`,
+		"webhook_delivered": `SELECT COUNT(*) FROM deliveries WHERE state='delivered'`,
+	} {
+		var n int64
+		if err := s.statsDB.QueryRowContext(ctx, query).Scan(&n); err != nil {
+			return nil, fmt.Errorf("read history totals: %w", err)
+		}
+		result[name] = n
 	}
 	return result, nil
 }
