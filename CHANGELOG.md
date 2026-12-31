@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.3 — 2027-01-01
+
+Fixes Eitaa accounts that stopped syncing because their session could not be renewed.
+The storage schema is unchanged. These accounts receive their waiting messages after
+the upgrade, which can include old ones.
+
+- Eitaa session renewal accepts a valid new token even when Eitaa appends data in an
+  unknown form. Such accounts stopped syncing although their session was valid.
+
 ## 2.5.2 — 2027-01-01
 
 Fixes Bale file downloads and Eitaa accounts whose messages were stuck behind one

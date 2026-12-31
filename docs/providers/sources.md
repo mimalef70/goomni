@@ -301,8 +301,10 @@ signup-notice acceptance therefore remains unverified for all three providers.
 An operator-controlled archived session received `eitaa_token_updating` from
 `updates.getDifference`. Its `eitaaRefreshToken` response contained the
 documented `eitaa_updates_token` fields followed by two zero 32-bit words and
-a TL byte string with 56 bytes of opaque data. GoOmni validates and discards
-this extension. The original short response still works. Using only the
+a TL byte string with 56 bytes of opaque data. GoOmni discards
+this extension. On 2026-12-31 seven production accounts returned a 108-byte
+response whose extension did not match that form, so its contents are no longer
+checked; the token fields before it must still be complete. The original short response still works. Using only the
 documented token, the client committed a difference page from the stored
 checkpoint. After restart the persisted session returned
 `updates.differenceEmpty` without another renewal.

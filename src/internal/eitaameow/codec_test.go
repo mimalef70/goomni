@@ -105,7 +105,10 @@ func TestLiteralEitaaTokenRenewalResponse(t *testing.T) {
 	extended.Write(bytes.Repeat([]byte{0xab}, 56))
 	extended.Write(make([]byte, 3))
 	wire := extended.Bytes()
-	for _, raw := range [][]byte{prefix, wire} {
+	otherLength := append(bytes.Clone(prefix), make([]byte, 8)...)
+	otherLength = append(append(otherLength, 57), bytes.Repeat([]byte{0xab}, 59)...)
+	otherForm := append(bytes.Clone(prefix), 1, 2, 3)
+	for _, raw := range [][]byte{prefix, wire, otherLength, otherForm} {
 		result, err := c.decodeResponse("eitaaRefreshToken", raw)
 		if err != nil {
 			t.Fatal(err)
@@ -115,23 +118,10 @@ func TestLiteralEitaaTokenRenewalResponse(t *testing.T) {
 			t.Fatal("renewal fields changed")
 		}
 	}
-	for n := 0; n < len(wire); n++ {
-		if n == len(prefix) {
-			continue
-		}
+	for n := range len(prefix) {
 		if _, err = c.decodeResponse("eitaaRefreshToken", wire[:n]); err == nil {
-			t.Fatalf("accepted truncated response at %d", n)
+			t.Fatalf("accepted truncated token at %d", n)
 		}
-	}
-	for _, pos := range []int{len(prefix), len(prefix) + 4, len(prefix) + 8, len(wire) - 1} {
-		bad := bytes.Clone(wire)
-		bad[pos]++
-		if _, err = c.decodeResponse("eitaaRefreshToken", bad); err == nil {
-			t.Fatalf("accepted malformed extension at %d", pos)
-		}
-	}
-	if _, err = c.decodeResponse("eitaaRefreshToken", append(bytes.Clone(wire), 0)); err == nil {
-		t.Fatal("accepted trailing data")
 	}
 	if _, err = c.decodeResponse("updates.getDifference", wire); err == nil {
 		t.Fatal("accepted a renewal on the inbox RPC")
